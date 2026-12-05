@@ -1,0 +1,26 @@
+# Game data: the user's own copy, never committed or shared
+/rom/
+/assets/
+*.xex
+*.xwb
+*.xsb
+*.xgs
+*.xzp
+*.swf
+
+# Recompiled output contains translated game code: keep it local
+/generated/
+ppc_*.cpp
+ppc_*.h
+ppc_*.inc
+
+# Build output
+/out/
+/build/
+/install/
+.vs/
+CMakeUserPresets.json
+
+# Local tooling state
+/.run/
+__pycache__/
