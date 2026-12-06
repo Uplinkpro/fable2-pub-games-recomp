@@ -19,6 +19,14 @@ set "PATH=%LLVMBIN%;%VSROOT%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;
 
 cd /d "%~dp0..\third_party\rexglue-sdk" || exit /b 1
 
+rem Apply our SDK patches (patches\rexglue\*.patch) unless they are already in.
+for %%P in ("%~dp0..\patches\rexglue\*.patch") do (
+  git apply --reverse --check "%%~fP" >nul 2>&1 || (
+    echo Applying %%~nxP
+    git apply "%%~fP" || exit /b 1
+  )
+)
+
 cmake --preset win-amd64 || exit /b 1
 if /i "%~1"=="configure-only" exit /b 0
 

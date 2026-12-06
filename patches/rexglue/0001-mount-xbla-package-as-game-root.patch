@@ -1,0 +1,34 @@
+diff --git a/src/filesystem/file_system.cpp b/src/filesystem/file_system.cpp
+index f8b8041b..72f69803 100644
+--- a/src/filesystem/file_system.cpp
++++ b/src/filesystem/file_system.cpp
+@@ -336,7 +336,8 @@ Result<void> FileSystem::ConfigureStandardMounts(const std::filesystem::path& ga
+   Clear();
+   std::error_code ec;
+   const std::filesystem::path game_path = std::filesystem::absolute(game_root, ec);
+-  // A folder with the game files, or a disc image file. A disc image is always read only.
++  // A folder with the game files, a disc image file, or an Xbox Live Arcade package (STFS LIVE,
++  // PIRS or CON). A file is always read only.
+   const std::filesystem::file_status status = std::filesystem::status(game_path, ec);
+   const bool disc_image = std::filesystem::is_regular_file(status);
+   if (game_root.empty() || (!disc_image && !std::filesystem::is_directory(status))) {
+@@ -348,9 +349,16 @@ Result<void> FileSystem::ConfigureStandardMounts(const std::filesystem::path& ga
+     if (auto mounted = Mount(
+             {std::string(kGamePartition), ProviderType::kDiscImage, game_path, game_flags, {}});
+         !mounted) {
+-      return Err(BuildError(CodeOf(mounted.error()),
+-                            std::format("game_data_root '{}' is not a readable disc image, {}",
+-                                        string::PathToUTF8(game_root), mounted.error().message)));
++      // Not a GDFX disc image: an arcade game ships as one STFS package instead.
++      if (auto package = Mount(
++              {std::string(kGamePartition), ProviderType::kSTFS, game_path, game_flags, {}});
++          !package) {
++        return Err(BuildError(
++            CodeOf(mounted.error()),
++            std::format("game_data_root '{}' is not a readable disc image ({}) or package ({})",
++                        string::PathToUTF8(game_root), mounted.error().message,
++                        package.error().message)));
++      }
+     }
+   } else {
+     REX_TRY_VOID(Mount(
