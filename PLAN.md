@@ -61,6 +61,7 @@ Still needed later: Xenia Canary, for side-by-side reference runs.
 - `rexglue vfs dump` the package into `assets/`. If it can't read this package, `tools/stfs.py` already can.
 - Confirm ReXGlue loads an encrypted, basic-compressed XEX. If not, write a decrypted, decompressed copy once and point the manifest at it.
 - **Done when:** the loaded image matches the security header: base `0x82000000`, size `0x550000`, 85 page descriptors.
+- **Status (2026-12-06): done.** `rexglue vfs dump` extracted 194 files (byte-identical `default.xex`). ReXGlue decrypts the retail XEX directly, so no pre-decryption is needed. `rexglue init` created the project, and a first codegen pass found image `0x82000000`/`0x550000`, code `0x820A0000`+`0x4305FC`, entry `0x82197AC8` mapped to `xstart`, and 14,205 functions, in 18 s.
 
 ### Phase 2: Codegen to a clean compile
 - `rexglue init --project-name fablepub --xex-path ./assets/default.xex --project-root .`
@@ -71,11 +72,39 @@ Still needed later: Xenia Canary, for side-by-side reference runs.
   - Explicit `[entrypoint.functions]` entries for code reached only through vtables or function pointers.
   - `[[invalid_instructions]]` for padding and data in the code section.
 - **Done when:** the build links and every indirect call target hit at runtime is a known function. Add a log for "call to unknown address".
+- **Status (2026-12-06): done.** With the default manifest (no hand-added entries yet), `scripts\build-game.cmd Debug` compiles and links `fablepub.exe` with no errors. The only warnings are 323 harmless SIMDe "loop not vectorized" notes. Codegen left no unresolved calls, and the runtime already reports calls to unregistered functions (`kernel_hook.cpp`), so no extra logging was needed. Codegen matched 10 MMIO accesses (GPU `0x7FC8xxxx`, XMA `0x7FEA18xx`) and runtime-guards 6 more.
+- **Run notes:** run with `--game_data_root=assets` (the docs' `--title.game_root` is outdated). `--log_level=debug` and `--log_file=PATH` work, but put the log on a local drive: logging to the share costs about 150 ms per line.
+- **First run (handoff to Phase 3):** D3D12 starts on the RTX 4090 and the guest threads run. XInput sees the 8BitDo pad; SDL has no mapping for it, so add `gamecontrollerdb.txt` later. After about 24 s, guest thread 8 crashes in `sub_821B4E00`: it is called with `r3 = NULL` and reads `0x1A4(r3)`. The function looks like a text tokenizer (`'<'`, `'\'` constants, then a 254-case switch on state at `+0x1A4`), probably XML or XUI parsing whose source object failed to open. Call chain: thread entry `sub_821983B0`, then `sub_820A50C0`, `sub_820A3B68`, `sub_8219E050`, `sub_8219D7B8`, `sub_821A1BF0`, `sub_821A0128`, `sub_821B3020`, `sub_821B2D88`, `sub_821BAAB0`, and finally `sub_821B4E00`. Also logged: `no mount covers 'ShaderDumpxe:\CompareBackEnds'`.
 
 ### Phase 3: Boot
-- Run with `--title.game_root=assets`. Work down the missing kernel and XAM exports in the order the game calls them. Expect to stub some XOnline and XAM calls.
+- Run with `--game_data_root=assets`. Work down the missing kernel and XAM exports in the order the game calls them. Expect to stub some XOnline and XAM calls.
 - XBLA license: the XAM license query has to report the full version. `Configuration.xml` has `EnableFullMode="false"`, so the game checks the license at runtime.
 - **Done when:** the Carbonated splash (`media/CarbonatedLogoSplash.swf`) and the XUI main menu render.
+- **Status (2026-12-06): done.** Scripted A presses take the Debug build from the Xbox LIVE Productions logo through the logo scene ("Press A to continue" over a random `Splash_0N.jpg`) to the main menu, character select and the patron menu. Text, PNGs, Flash, input, profile and sign-in all work on the default D3D12 render path, and the frame loop runs at 60 fps.
+  - **Crash fix:** the game's JPEG loader (`sub_821A0128`) uses libjpeg with `setjmp`/`longjmp` error handling. Without `setjmp_address = 0x821FA8F0` and `longjmp_address = 0x821FA3B0` in the manifest, `longjmp` returned into libjpeg with stale registers and `read_markers` (`sub_821B4E00`) crashed on `r31 = 0`. The JPEG path still fails on PNGs by design (the loader tries JPEG first; "Not a JPEG file" then falls back).
+  - **No GPU flags needed.** A capture bug made the UI look missing for a while: the window is 3840×2160 at 300% scaling, and DPI-unaware `PrintWindow` grabs only saw the top-left 1280×720. `tools/capture-window.ps1` is now per-monitor DPI aware. (The ROV and `allow_invalid_fetch_constants` experiments from that detour are not needed.)
+  - **Trial mode:** the main menu shows "Unlock Full Game" because the runtime's `license_mask` defaults to 0. Set it in Phase 4 (the user owns the full game).
+  - **Input for testing:** `scripts\run-game.ps1 -InputScript '24:A,36:A,48:A'` sends pad presses through the game's own keystroke polling (`FABLEPUB_INPUT_SCRIPT`, implemented in `src/diag_hooks.cpp`). The Debug build shows "Press A" about 20 s after launch.
+  - **Reference emulator:** Xenia Canary `02d2cb5` (portable, `%LOCALAPPDATA%\fablepub-recomp\tools\xenia-canary`) runs the same package with the same screen flow. Use `--log_level=3 --log_high_frequency_kernel_calls=true` for a full call log.
+
+Functions identified so far (wrapped in `src/diag_hooks.cpp` where noted):
+
+| Address | Role |
+|---|---|
+| `sub_820A1688` | main: init (`sub_820A0960`), then loop update `sub_820A1090` + render `sub_820A1358` |
+| `sub_820A8D78` | `CarbonatedLogoScene` init: random splash, logo SWF |
+| `sub_820BBEA8` / `sub_820BBF90` | XUI font registration / package + string table + skin URL |
+| `sub_820FE950` | `XuiRegisterTypeface` ("Maiandra GD", `Font_EN.ttf`) |
+| `sub_820BCE40` | load a file into memory (`FablePub.xzp` at `0x40500030`) |
+| `sub_821454A0` | create a Scaleform movie from a path |
+| `sub_821A0128` / `sub_8219E230` | JPEG loader / its libjpeg `error_exit` |
+| `sub_821D83D0` / `sub_821B5C78` | `png_create_read_struct` (XUI libpng / game libpng) |
+| `sub_82197740` / `sub_82197720` / `sub_82197710` | `XInputGetKeystroke` / `XInputGetKeystrokeEx` / `XInputGetState` |
+| `sub_82196EC8`, `sub_82196ED0` | `XUserGetSigninState` wrappers |
+| `sub_821FA8F0` / `sub_821FA3B0` | CRT `setjmp` / `longjmp` |
+| `sub_820D6A60` | D3D wait for command-buffer space |
+
+Debugging tools added in this phase: `tools/nvscan.py` (callee-saved register check over generated code), `tools/imgstr.py` (strings and their code references in a dumped image), `tools/xzp.py` (XUI package lister/extractor), `tools/capture-window.ps1` and `tools/contact-sheet.ps1` (screenshots), `scripts/run-game.ps1` (runs with logs under `%LOCALAPPDATA%\fablepub-recomp\logs`). `lldb` from LLVM 22 works for attaching and dumping memory or thread stacks; it needs `python311.dll`, provided by the embeddable Python in `%LOCALAPPDATA%\fablepub-recomp\tools\python311-embed`.
 
 ### Phase 4: Systems, in priority order
 1. **Rendering:** Scaleform and XUI draws, render targets and resolves, and the big-endian/tiled `.dds` textures. Check against Xenia screenshots.
