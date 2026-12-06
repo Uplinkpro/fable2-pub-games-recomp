@@ -114,6 +114,27 @@ Debugging tools added in this phase: `tools/nvscan.py` (callee-saved register ch
 5. **Achievements:** 12 achievements (`AchievementEarned`), recorded locally and shown as a toast.
 6. **Live and Fable II link:** `MergeWithCharacter`, the tournament commands and leaderboards run offline. Make them fail cleanly, as they do with no Live connection, rather than crash.
 
+**Status (2026-12-06): mostly done.** Checked with scripted sessions (`scripts\run-game.ps1 -InputScript … -Capture …`) in the Debug build:
+
+- **License:** `src/main.cpp` defaults `kernel.license_mask` to 1 (title layer, so the config file and command line still win). "Unlock Full Game" is gone from the main menu.
+- **Gameplay:** all three games play. In Fortune's Tower, deals build the tower, offers update, a bust burns the cards and gold changes. In Keystone, arch bets are placed and the inside-bet prompt follows. In Spinnerbox, the spins land and gold changes. The menus work too: main, character select, patron menu, game list, table grids, table info, tutorial prompts and Help & Options.
+- **Rendering:** clean at 3840×2160 on the default D3D12 RTV path. No artifacts seen in the captures.
+- **Input:** scripted presses go through the game's own wrappers. Use `k.` for keystrokes (XUI menus) and `p.` for pad state (the Flash games poll `XInputGetState`). Without a prefix a press goes both ways, and some menus then react twice. A real XInput pad is detected. SDL has no mapping for the 8BitDo (add a `gamecontrollerdb.txt` in Phase 6). The keyboard needs `--hid.mnk_mode=true`. Not yet checked: play with a real pad.
+- **Audio:** `tools/audio-meter.ps1` (the Windows session peak meter for the process) shows continuous output from the main menu on (peaks 0.07–0.27). Not yet checked: quality by ear.
+- **Saves and profile:** patron saves (`…/00000001/Fable2PubCharacterSave0/Fable2PubInfo.xml`, with gold, debt, rating and last game) and three title profile settings persist across runs. `src/main.cpp` now defaults `app.user_root` to `%APPDATA%\fablepub\user` instead of the build folder. `fpubchar1:\CharacterImage.dds` is missing for new patrons, which is expected (only set when a Fable II hero is merged in).
+- **Achievements:** the game's Achievements menu calls `XShowAchievementsUI` (`sub_821973D0`). The runtime only stubs that call, so `src/fablepub_hooks.cpp` opens the runtime's achievements overlay instead (12 achievements, 200 G). Not yet checked: an achievement being earned and its toast.
+- **Live:** Leaderboards shows the game's own "Sign-in Required" dialog, which is the clean offline failure. No stubbed export was hit in any session. Not yet checked: tournaments and the Fable II transfer (`MergeWithCharacter`).
+- **Known log noise:** the libjpeg "not a JPEG" fallback, the `ShaderDumpxe:` probe, the missing SDL mapping file and the missing `CharacterImage.dds`.
+
+Follow-up checks (2026-12-06):
+
+- **Tournaments:** local and work offline. The tournament grid (free and 50–600 gold buy-ins) leads to the tournament rules page (five tables of five, 12 hands, 500-gold prize, a hairstyle card) and then a table against four AI players with 1,000 chips each.
+- **Fable II link:** Manage Characters > Merge Characters lists the other Pub patrons ("Merge Maya into Lynch"). Fable II heroes would appear there when a Fable II save is on the profile; there is none, so none show, and B backs out cleanly. Not tested: a merge with a real Fable II save.
+- **Achievement unlock:** with Lynch's save edited to 2,600 gold and no debt (restored afterwards), entering Spinnerbox unlocked "Serious Stakeholder" (id 6). The runtime logged `Achievement unlocked: 00000006`, showed its toast with the icon, and saved the unlock in `%APPDATA%\fablepub\user\achievements\5841091D.toml`. Delete that file to clear it. Patron saves are UTF-16BE with a BOM; keep that encoding when editing them.
+- **Run from local disk:** starting the build from the network share is 10–15× slower to boot, and very variable: Windows pages the 24 MB executable and its DLLs in over SMB. From a local copy, the Debug build shows "Press A" about 8 s after launch. `scripts\run-game.ps1` now mirrors the build to `%LOCALAPPDATA%\fablepub-recomp\bin\<Config>` and uses a local copy of the game files (`-FromShare` for the old behaviour). `scripts\play.ps1` does the same for hands-on play, with no time limit and optional `-Keyboard`.
+- **Release build:** `scripts\build-game.cmd Release` takes about a minute (codegen output is compiled with modest optimization) and produces a 17.9 MB `fablepub.exe`. It runs at 60 fps, shows "Press A" about 8 s after launch (the boot is now bound by the logo animations), and plays the same scripted Spinnerbox session with no errors.
+- **Still needs a person:** how the audio sounds, and playing with a real controller. Use `scripts\play.ps1` (Release, staged locally).
+
 ### Phase 5: Validation
 - Log every `fscommand` (name and arguments) in both the recomp and Xenia. Play the same scripted sessions and diff the logs.
 - Play each game's tutorial and a full game to completion. Then do a tournament buy-in, a rank up, an item unlock and a save and reload.

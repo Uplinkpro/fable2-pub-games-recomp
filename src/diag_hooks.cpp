@@ -6,6 +6,7 @@
 
 #include "generated/default/fablepub_funcs.h"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -185,6 +186,8 @@ struct ScriptedKey {
   double at;
   uint16_t vk;
   std::string name;
+  bool keystroke = true;  // deliver through XInputGetKeystroke (XUI menus)
+  bool pad = true;        // hold in XInputGetState (the Flash games)
 };
 struct InputScript {
   std::mutex mutex;
@@ -215,9 +218,14 @@ InputScript& Script() {
       const size_t colon = item.find(':');
       if (colon == std::string_view::npos) continue;
       const double at = std::strtod(std::string(item.substr(0, colon)).c_str(), nullptr);
-      const std::string_view name = item.substr(colon + 1);
+      std::string_view name = item.substr(colon + 1);
+      // "k.A" = keystroke only, "p.A" = pad state only, "A" = both. XUI menus read keystrokes and
+      // some also react to the pad, so menu navigation is safest with "k.".
+      bool keystroke = true, pad = true;
+      if (name.starts_with("k.")) pad = false, name.remove_prefix(2);
+      else if (name.starts_with("p.")) keystroke = false, name.remove_prefix(2);
       for (const auto& [button, vk] : kButtons) {
-        if (button == name) script.keys.push_back({at, vk, std::string(name)});
+        if (button == name) script.keys.push_back({at, vk, std::string(name), keystroke, pad});
       }
     }
     REXLOG_INFO("[input] script '{}': {} key presses", env, script.keys.size());
@@ -240,6 +248,9 @@ bool NextScriptedKey(uint16_t& vk, uint16_t& flags, std::string& name, double& t
     flags = 0x0002;  // XINPUT_KEYSTROKE_KEYUP
     name = "up";
     return true;
+  }
+  while (s.next < s.keys.size() && !s.keys[s.next].keystroke && t >= s.keys[s.next].at) {
+    ++s.next;  // pad-only entries are not keystrokes
   }
   if (s.next < s.keys.size() && t >= s.keys[s.next].at) {
     vk = s.keys[s.next].vk;
@@ -288,9 +299,66 @@ REX_HOOK_RAW(sub_82197720) {  // XInputGetKeystrokeEx(pUser, flags, pKeystroke)
   __imp__sub_82197720(ctx, base);
   AfterKeystrokePoll(ctx, base, keystroke, user_ptr);
 }
-REX_HOOK_RAW(sub_82197710) {
+// XInputGetState(user, pState): the Flash games poll the pad state every frame instead of the
+// keystroke queue. Each scripted press is also held in wButtons for 150 ms.
+// XINPUT_STATE: dwPacketNumber @0, wButtons @4, bLeftTrigger @6, bRightTrigger @7, thumbs @8.
+namespace {
+uint16_t PadMaskFor(uint16_t vk) {
+  switch (vk) {
+    case 0x5800: return 0x1000;  // A
+    case 0x5801: return 0x2000;  // B
+    case 0x5802: return 0x4000;  // X
+    case 0x5803: return 0x8000;  // Y
+    case 0x5804: return 0x0200;  // RB
+    case 0x5805: return 0x0100;  // LB
+    case 0x5810: return 0x0001;  // D-pad up
+    case 0x5811: return 0x0002;  // D-pad down
+    case 0x5812: return 0x0004;  // D-pad left
+    case 0x5813: return 0x0008;  // D-pad right
+    case 0x5814: return 0x0010;  // START
+    case 0x5815: return 0x0020;  // BACK
+    default: return 0;
+  }
+}
+// Buttons and trigger values the script holds at this moment.
+void ScriptedPadState(uint16_t& buttons, uint8_t& lt, uint8_t& rt) {
+  InputScript& s = Script();
+  std::lock_guard lock(s.mutex);
+  const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.start).count();
+  buttons = 0;
+  lt = rt = 0;
+  for (const ScriptedKey& k : s.keys) {
+    if (!k.pad || t < k.at || t >= k.at + 0.15) continue;
+    buttons |= PadMaskFor(k.vk);
+    if (k.vk == 0x5806) lt = 255;
+    if (k.vk == 0x5807) rt = 255;
+  }
+}
+std::atomic<uint32_t> g_injected_packet{0};
+}  // namespace
+
+REX_HOOK_RAW(sub_82197710) {  // XInputGetState(user, pState)
+  const uint32_t state = ctx.r4.u32;
   __imp__sub_82197710(ctx, base);
   g_stats.pad_state++;
+  uint16_t buttons;
+  uint8_t lt, rt;
+  ScriptedPadState(buttons, lt, rt);
+  if (!state || (!buttons && !lt && !rt)) return;
+  if (ctx.r3.u32 != 0) {  // no real pad: report a connected, idle one
+    std::memset(base + state, 0, 16);
+  }
+  const uint16_t held = static_cast<uint16_t>(base[state + 4] << 8 | base[state + 5]) | buttons;
+  Store16(base, state + 4, held);
+  base[state + 6] = std::max<uint8_t>(base[state + 6], lt);
+  base[state + 7] = std::max<uint8_t>(base[state + 7], rt);
+  // A new packet number, so code that ignores unchanged packets sees the press.
+  const uint32_t packet = 0x80000000u | ++g_injected_packet;
+  base[state] = static_cast<u8>(packet >> 24);
+  base[state + 1] = static_cast<u8>(packet >> 16);
+  base[state + 2] = static_cast<u8>(packet >> 8);
+  base[state + 3] = static_cast<u8>(packet);
+  ctx.r3.u64 = 0;  // ERROR_SUCCESS
 }
 #define FABLEPUB_COUNT_SIGNIN(fn)             \
   REX_HOOK_RAW(fn) {                          \
