@@ -1,0 +1,32 @@
+# Fable II Pub Games Recompiled
+
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
+A static recompilation of **Fable II Pub Games** (Xbox Live Arcade, 2008) to Windows, built with [ReXGlue](https://github.com/rexglue/rexglue-sdk). Fortune's Tower, Keystone and Spinnerbox play natively, with no emulator.
+
+**No game files are included.** You need your own copy of the game.
+
+## How to play
+
+1. **Get your copy:** the Fable II Pub Games package from your Xbox 360. It is one file with no file type (`DC12B022C28B787CA06C53E00E9BE78589894ED558`), in the console's or Xenia's content folder under `5841091D\000D0000`. Only this version is supported: title ID `5841091D`, executable version 0.0.1.1.
+2. **With RecompLauncher:** install the recomp, pick that file on the setup screen, and press Play.
+3. **By hand:** unzip the release anywhere on a local drive and start it with your package:
+
+   ```
+   fablepub.exe --title.game_root=C:\path\to\DC12B022C28B787CA06C53E00E9BE78589894ED558
+   ```
+
+   An already unpacked folder (holding `default.xex` and `media\`) works as well.
+
+### Where it keeps your files
+
+- Started by hand: saves, profile and achievements in `%APPDATA%\fablepub\user`; logs and settings next to `fablepub.exe`.
+- Started by RecompLauncher: everything in the game's `recompdata` folder.
+
+### Controls
+
+Any XInput controller works. To play on the keyboard, start with `--hid.mnk_mode=true`: Space is A, Backspace is B, Enter is Start, WASD is the stick, and Shift with the arrow keys is the D-pad.
+
+## Building
+
+See [PLAN.md](PLAN.md). In short: Visual Studio 2022 Build Tools, LLVM 22 and CMake; then `scripts\build-rexglue.cmd`, which builds the SDK and applies `patches\rexglue`, followed by `scripts\build-game.cmd Release` and, for a release zip, `scripts\package-release.ps1`.
