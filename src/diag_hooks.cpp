@@ -111,6 +111,18 @@ FABLEPUB_TRACE_LONGJMP_CALLER(sub_823D0870)
 FABLEPUB_TRACE_LONGJMP_CALLER(sub_823D8608)
 FABLEPUB_TRACE_LONGJMP_CALLER(sub_823F4628)
 
+// --- Content enumeration (Fable II link research) ------------------------------------------------
+// XContentCreateEnumerator wrapper: (user, device, content type, flags, items, pcbBuffer, phEnum).
+REX_HOOK_RAW(sub_82197338) {
+  const uint32_t user = ctx.r3.u32, device = ctx.r4.u32, type = ctx.r5.u32, flags = ctx.r6.u32,
+                 items = ctx.r7.u32;
+  const uint32_t lr = static_cast<uint32_t>(ctx.lr);
+  __imp__sub_82197338(ctx, base);
+  REXLOG_INFO("[diag] XContentCreateEnumerator(user={}, device={:08X}, type={:08X}, flags={:08X}, "
+              "items={}) from {:08X} -> {:08X}",
+              user, device, type, flags, items, lr, ctx.r3.u32);
+}
+
 // --- PNG decoders (the setjmp callers inside each libpng copy) ----------------------------------
 FABLEPUB_TRACE_CALL(sub_821D83D0, "png decode, XUI libpng (setjmp)")
 FABLEPUB_TRACE_CALL(sub_821B5C78, "png decode, game libpng (setjmp)")

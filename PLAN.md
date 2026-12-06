@@ -143,6 +143,9 @@ Follow-up checks (2026-12-06):
 
 ### Phase 6: PC polish
 - Widescreen and high resolution (Scaleform scales cleanly; XUI may need its layout extended), uncapped or locked frame rate, a settings file, and a launcher that asks for the user's own package and extracts it on first run.
+- **Mouse and touch (point-and-click):** see [docs/POINT_AND_CLICK.md](docs/POINT_AND_CLICK.md).
+- **Fable II link (read saves from the Fable 2 recomp, merge heroes, carry gold):** see [docs/FABLE2_LINK.md](docs/FABLE2_LINK.md).
+- **Launcher (set up from the player's own package, run, Fable II sync, settings, backups):** see [docs/LAUNCHER.md](docs/LAUNCHER.md).
 
 ## 5. Risks
 
