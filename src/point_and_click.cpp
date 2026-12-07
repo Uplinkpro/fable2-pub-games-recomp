@@ -39,6 +39,7 @@ struct Pending {
   float hover_x = 0.0f;
   float hover_y = 0.0f;
   std::vector<std::pair<float, float>> clicks;
+  int escapes = 0;
 };
 
 Pending& GetPending() {
@@ -216,6 +217,7 @@ void RunFrame(PPCContext& ctx, u8* base) {
   bool hover_moved;
   float hover_x, hover_y;
   std::vector<std::pair<float, float>> clicks;
+  int escapes;
   {
     Pending& p = GetPending();
     std::lock_guard lock(p.mutex);
@@ -223,8 +225,10 @@ void RunFrame(PPCContext& ctx, u8* base) {
     hover_x = p.hover_x;
     hover_y = p.hover_y;
     clicks.swap(p.clicks);
+    escapes = std::exchange(p.escapes, 0);
   }
   flash_pointer::Tick(ctx, base);
+  for (; escapes > 0; --escapes) flash_pointer::Escape(ctx, base);
   if (!hover_moved && clicks.empty()) return;
   const std::vector<Target> targets = CollectTargets(base);
   // A scene with menu items of its own is driven by XUI; one with only button prompts (the card
@@ -272,6 +276,12 @@ void Click(float x, float y) {
   Pending& p = GetPending();
   std::lock_guard lock(p.mutex);
   if (p.clicks.size() < 8) p.clicks.emplace_back(x, y);
+}
+
+void Escape() {
+  Pending& p = GetPending();
+  std::lock_guard lock(p.mutex);
+  if (p.escapes < 2) ++p.escapes;
 }
 
 }  // namespace fablepub::pnc

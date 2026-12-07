@@ -276,6 +276,11 @@ void Listener::OnInputEvent(rex::InputEvent& event) {
     case Type::kWheel:
       if (!blocked) Wheel(s, event.scroll_x, event.scroll_y);
       break;
+    case Type::kKeyDown:
+      // Escape pauses a game (its pause menu has Exit), or goes back on a menu: the one key a
+      // mouse player needs that the mouse has no button for.
+      if (!blocked && !event.repeat && event.key == rex::VirtualKey::kEscape) pnc::Escape();
+      break;
     default:
       break;
   }
@@ -338,6 +343,9 @@ void Inject(ScriptAction action, MouseButton button, float x, float y, float whe
       break;
     case ScriptAction::kWheel:
       Wheel(s, 0.0f, wheel);
+      break;
+    case ScriptAction::kEscape:
+      pnc::Escape();
       break;
   }
 }

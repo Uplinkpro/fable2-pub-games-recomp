@@ -36,7 +36,7 @@ void Start(rex::ui::IUISystem& ui, rex::hid::IInputSystem& input, rex::SettingsR
 void Stop();
 
 /** Pointer actions for input scripts, in layout coordinates (0-1280, 0-720). Any thread. */
-enum class ScriptAction : uint8_t { kMove, kDown, kUp, kWheel };
+enum class ScriptAction : uint8_t { kMove, kDown, kUp, kWheel, kEscape };
 void Inject(ScriptAction action, rex::MouseButton button, float x, float y, float wheel = 0.0f);
 
 /** Maps window pixels to layout coordinates. False before the window has a size. Any thread. */

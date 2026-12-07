@@ -13,6 +13,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <string>
@@ -48,6 +49,40 @@ int Number(PPCContext& ctx, uint8_t* base, uint32_t movie, const std::string& pa
 bool Bool(PPCContext& ctx, uint8_t* base, uint32_t movie, const std::string& path) {
   Value v;
   return flash::GetVariable(ctx, base, movie, path.c_str(), v) && v.AsBool();
+}
+
+double Real(PPCContext& ctx, uint8_t* base, uint32_t movie, const std::string& path,
+            double fallback) {
+  Value v;
+  if (!flash::GetVariable(ctx, base, movie, path.c_str(), v) || !v.IsNumber()) return fallback;
+  return v.number;
+}
+
+// A clip's stage position and the x scale its parent applies, from the _x/_y and scale chain
+// down from _root (prompts are never rotated). False when the clip does not exist.
+bool StagePos(PPCContext& ctx, uint8_t* base, uint32_t movie, const std::string& path, double& x,
+              double& y, double& parent_scale) {
+  x = Real(ctx, base, movie, "_root._x", 0.0);
+  y = Real(ctx, base, movie, "_root._y", 0.0);
+  double sx = Real(ctx, base, movie, "_root._xscale", 100.0) / 100.0;
+  double sy = Real(ctx, base, movie, "_root._yscale", 100.0) / 100.0;
+  parent_scale = sx;
+  for (size_t dot = path.find('.'); dot != std::string::npos;) {
+    const size_t next = path.find('.', dot + 1);
+    const std::string clip = path.substr(0, next);
+    Value local;
+    if (!flash::GetVariable(ctx, base, movie, (clip + "._x").c_str(), local) ||
+        !local.IsNumber()) {
+      return false;
+    }
+    parent_scale = sx;
+    x += sx * local.number;
+    y += sy * Real(ctx, base, movie, clip + "._y", 0.0);
+    sx *= Real(ctx, base, movie, clip + "._xscale", 100.0) / 100.0;
+    sy *= Real(ctx, base, movie, clip + "._yscale", 100.0) / 100.0;
+    dot = next;
+  }
+  return true;
 }
 
 // --- Card grids (CardMenu) --------------------------------------------------------------------
@@ -240,6 +275,73 @@ uint32_t IconButton(PPCContext& ctx, uint8_t* base, uint32_t movie, const std::s
   return 0;
 }
 
+// The prompt a click is on, among prompts laid out in rows (an icon ".button" with its label to
+// the right; Spinnerbox has two rows, the others one). A prompt's hit area includes its label's
+// fixed-width box, which reaches under the next prompt's icon, so the first hit is not enough:
+// the click picks the nearest row, and in it each prompt owns the strip from its icon to the next
+// prompt's icon, shown or not. 0 when the click is on no prompt that is up.
+uint32_t PromptInRow(PPCContext& ctx, uint8_t* base, uint32_t movie,
+                     const std::vector<std::string>& clips, const std::string& kind, double x,
+                     double y) {
+  struct Icon {
+    size_t clip;
+    double left, y;
+  };
+  std::vector<Icon> icons;
+  for (size_t i = 0; i < clips.size(); ++i) {
+    const std::string icon = clips[i] + ".button";
+    double icon_x, icon_y, scale;
+    if (!StagePos(ctx, base, movie, icon, icon_x, icon_y, scale)) continue;
+    // A full icon width to the left covers the icon whether it is drawn from its centre or edge.
+    icons.push_back({i, icon_x - scale * Real(ctx, base, movie, icon + "._width", 0.0), icon_y});
+  }
+  if (icons.empty()) return 0;
+  const auto nearest = std::min_element(icons.begin(), icons.end(), [&](auto& a, auto& b) {
+    return std::abs(a.y - y) < std::abs(b.y - y);
+  });
+  constexpr double kSameRow = 25.0;  // stage units
+  int owner = -1;
+  double owner_left = 0.0;
+  for (const Icon& icon : icons) {
+    if (std::abs(icon.y - nearest->y) > kSameRow || icon.left > x) continue;
+    if (owner < 0 || icon.left > owner_left) {
+      owner = static_cast<int>(icon.clip);
+      owner_left = icon.left;
+    }
+  }
+  if (owner < 0) return 0;
+  const std::string& clip = clips[owner];
+  if (!Shown(ctx, base, movie, clip) || !HitTest(ctx, base, movie, clip, x, y)) return 0;
+  return IconButton(ctx, base, movie, clip + ".button", kind);
+}
+
+// --- Trigger prompts ------------------------------------------------------------------------------
+// LT and RT prompts (odds, quick tips, stats) show their overlay only while the trigger is held, so
+// a click holds the trigger down until the next click.
+
+struct Latch {
+  uint32_t movie = 0;
+  uint32_t button = 0;
+};
+Latch g_latch;  // guest thread only
+
+void ReleaseLatch(const char* why) {
+  if (!g_latch.button) return;
+  vpad::Hold(vpad::Lane::kPointerLatch, g_latch.button, false);
+  REXLOG_INFO("[pointer] release {:05X} ({})", g_latch.button, why);
+  g_latch = {};
+}
+
+// Presses a clicked prompt's button: a tap, or for a trigger a hold until the next click.
+void PressPrompt(uint32_t movie, uint32_t button) {
+  if (button & (vpad::kLeftTrigger | vpad::kRightTrigger)) {
+    vpad::Hold(vpad::Lane::kPointerLatch, button, true);
+    g_latch = {movie, button};
+    return;
+  }
+  vpad::Tap(vpad::Lane::kPointerPrimary, button);
+}
+
 // --- Overlay menus (OverlayManager: banking, pause and the other in-game dialogs) --------------
 // Each is a clip under _root.overlays with rows line<N>, a highlight select<N> on the current
 // row, and prompts button1..3. The current row only changes through the D-pad (the menu redraws
@@ -288,14 +390,9 @@ int OverlayCurrentRow(PPCContext& ctx, uint8_t* base, uint32_t movie, const std:
 
 uint32_t OverlayPromptAt(PPCContext& ctx, uint8_t* base, uint32_t movie,
                          const std::string& overlay, double x, double y) {
-  for (int n = 1; n <= 3; ++n) {
-    const std::string clip = overlay + ".button" + std::to_string(n);
-    if (!Shown(ctx, base, movie, clip) || !HitTest(ctx, base, movie, clip, x, y)) continue;
-    if (const uint32_t button = IconButton(ctx, base, movie, clip + ".button", "overlay")) {
-      return button;
-    }
-  }
-  return 0;
+  std::vector<std::string> clips;
+  for (int n = 1; n <= 3; ++n) clips.push_back(overlay + ".button" + std::to_string(n));
+  return PromptInRow(ctx, base, movie, clips, "overlay", x, y);
 }
 
 Clock::time_point g_rows_busy_until;  // guest thread only
@@ -326,13 +423,11 @@ uint32_t PromptAt(PPCContext& ctx, uint8_t* base, uint32_t movie, Game game, dou
     }
   }
   if (game == Game::kSpinnerbox || game == Game::kKeystone) {
-    // Legends _root.button1..5: an icon ("button") and a label.
-    for (int n = 1; n <= 6; ++n) {
-      const std::string clip = "_root.button" + std::to_string(n);
-      if (!Shown(ctx, base, movie, clip) || !HitTest(ctx, base, movie, clip, x, y)) continue;
-      if (const uint32_t button = IconButton(ctx, base, movie, clip + ".button", "legend")) {
-        return button;
-      }
+    // Legends _root.button1..5 along the bottom: an icon ("button") and a label.
+    std::vector<std::string> clips;
+    for (int n = 1; n <= 6; ++n) clips.push_back("_root.button" + std::to_string(n));
+    if (const uint32_t button = PromptInRow(ctx, base, movie, clips, "legend", x, y)) {
+      return button;
     }
   } else if (game == Game::kFortunesTower) {
     // Prompts are an icon <B>button and a label <B>ButtonText. "Change Bet" is the stick (LS):
@@ -489,6 +584,11 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
   std::string path;
   const uint32_t movie = flash::NewestInteractiveMovie(&path);
   if (!movie) return ClickResult::kNoAdapter;
+  // A click while a trigger prompt is held only lets it go (closes its odds or tips overlay).
+  if (g_latch.button) {
+    ReleaseLatch("click");
+    return ClickResult::kHandled;
+  }
   double stage_x, stage_y;
   ToStage(x, y, stage_x, stage_y);
   const Game game = GameOf(ctx, base, movie);
@@ -498,7 +598,7 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
     const std::string overlay = ActiveOverlay(ctx, base, movie);
     if (!overlay.empty()) {
       if (const uint32_t button = OverlayPromptAt(ctx, base, movie, overlay, stage_x, stage_y)) {
-        vpad::Tap(vpad::Lane::kPointerPrimary, button);
+        PressPrompt(movie, button);
         REXLOG_INFO("[pointer] click {} prompt {:05X}", overlay, button);
         return ClickResult::kHandled;
       }
@@ -522,8 +622,9 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
       return ClickResult::kHandled;
     }
     if (const uint32_t button = PromptAt(ctx, base, movie, game, stage_x, stage_y)) {
-      vpad::Tap(vpad::Lane::kPointerPrimary, button);
-      REXLOG_INFO("[pointer] click at ({:.0f}, {:.0f}): game prompt {:05X}", x, y, button);
+      PressPrompt(movie, button);
+      REXLOG_INFO("[pointer] click at ({:.0f}, {:.0f}): game prompt {:05X}{}", x, y, button,
+                  g_latch.button ? " (held until the next click)" : "");
       return ClickResult::kHandled;
     }
     if (game == Game::kKeystone) {
@@ -580,7 +681,23 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
   return ClickResult::kHandled;
 }
 
+void Escape(PPCContext& ctx, uint8_t* base) {
+  if (g_latch.button) {
+    ReleaseLatch("Escape");
+    return;
+  }
+  const uint32_t movie = flash::NewestInteractiveMovie();
+  // The games open their pause menu (Resume, Help, Controls, Settings, Exit) on Start; the
+  // menus go back on B.
+  const bool in_game = movie && GameOf(ctx, base, movie) != Game::kNone;
+  vpad::Tap(vpad::Lane::kPointerKeys, in_game ? vpad::kStart : vpad::kB);
+  REXLOG_INFO("[pointer] Escape: {}", in_game ? "Start (pause)" : "B (back)");
+}
+
 void Tick(PPCContext& ctx, uint8_t* base) {
+  if (g_latch.button && flash::NewestInteractiveMovie() != g_latch.movie) {
+    ReleaseLatch("screen changed");
+  }
   if (g_pending.target < 0 || Clock::now() < g_pending.at) return;
   const PendingActivate pending = g_pending;
   g_pending.target = -1;

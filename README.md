@@ -23,7 +23,7 @@ A static recompilation of **Fable II Pub Games** (Xbox Live Arcade, 2008) to Win
 - Started by hand: saves, profile and achievements in `%APPDATA%\fablepub\user`; logs and settings next to `fablepub.exe`.
 - Started by RecompLauncher: everything in the game's `recompdata` folder.
 
-The main menu's "Return to Arcade" is "Exit Game" here, and it closes the game (English text; other languages keep the game's own label).
+The main menu's "Return to Arcade" is "Exit Game" here, and it closes the game (English text; other languages keep the game's own label). Leaderboards is removed from the main menu and the in-game pause menu: it needed Xbox LIVE and could only show an empty "not signed in" dialog. The app and its window use the game's own icon, built from your game files (`assets\FablePub.png`) when you build.
 
 ### Controls
 
@@ -36,6 +36,8 @@ A mouse or a touch screen works on every screen, alongside the controller. Point
 | Move over an item | | Highlights it |
 | Left click an item | Tap it | Chooses it (menu items, cards, Keystone bet spots, banking and pause menu rows) |
 | Left click a button prompt ("A Spin", "B Back", "Y Bank", "Adjust Bet", …) | Tap it | Presses that button ("Adjust Bet" raises the bet one step) |
+| Left click "Odds", "Payouts", "Tips" or "Stats" | Tap it | Shows it until the next click (the controller holds LT or RT for these) |
+| Escape key | | In a game: the pause menu (Resume, Help & Options, Cash Out & Exit Game). On a menu: back |
 | Right click, or hold the left button half a second | Press and hold half a second, then lift | B (back) |
 | Wheel | Swipe up or down | Move up or down (Spinnerbox: change the bet) |
 | Drag | Swipe | Move in that direction |

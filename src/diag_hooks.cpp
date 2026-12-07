@@ -236,6 +236,10 @@ bool ParseEntry(std::vector<ScriptEvent>& out, double at, std::string_view entry
     pointer(at + 0.08, ScriptAction::kUp, mouse, x, y);
     return true;
   }
+  if (verb == "esc") {  // the Escape key
+    pointer(at, ScriptAction::kEscape, rex::MouseButton::kLeft, 0.0f, 0.0f);
+    return true;
+  }
   if (verb == "dumpxui" || verb == "flashprobe") {
     ScriptEvent e;
     e.at = at;

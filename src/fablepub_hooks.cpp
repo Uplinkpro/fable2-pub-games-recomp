@@ -8,7 +8,9 @@
 
 #include <rex/logging/log_category.h>
 
+#include <bit>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -87,11 +89,75 @@ REX_HOOK_RAW(sub_820A5FF8) {
               tooltip ? "set" : "not English");
 }
 
-// MainMenuScene's init (sub_820B5A70) finds its buttons; the button's own text comes from the
-// scene file, so it gets the relabelled table string.
+// --- Main menu without Leaderboards ------------------------------------------------------------
+// Leaderboards need Xbox LIVE, which is gone: the button only opened an empty "not signed in"
+// dialog. It is hidden the way the game hides "Unlock Full Game" in the full version
+// (sub_820ACA18(button, false)), and the buttons under it move up one row.
+
+namespace {
+
+// Element handles on the scene objects: MainMenuScene (sub_820B5A70) and the in-game
+// PauseScene (sub_820B6EA8), with the buttons under Leaderboards in screen order.
+constexpr uint32_t kMainMenuLeaderboards = 64;
+constexpr uint32_t kMainMenuBelowLeaderboards[] = {68, 72, 76, 80};  // Achievements .. Exit Game
+constexpr uint32_t kPauseLeaderboards = 24;
+constexpr uint32_t kPauseBelowLeaderboards[] = {16, 20};  // Achievements, Cash Out & Exit Game
+
+void Store32(u8* base, uint32_t addr, uint32_t v) {
+  base[addr] = static_cast<u8>(v >> 24);
+  base[addr + 1] = static_cast<u8>(v >> 16);
+  base[addr + 2] = static_cast<u8>(v >> 8);
+  base[addr + 3] = static_cast<u8>(v);
+}
+
+float LoadFloat(const u8* base, uint32_t addr) { return std::bit_cast<float>(Load32(base, addr)); }
+
+// Calls a guest function with two arguments, with a frame below the current stack, and
+// restores every register afterwards.
+void CallGuest(PPCContext& ctx, u8* base, PPCFunc* fn, uint32_t r3, uint32_t r4,
+               uint32_t call_sp) {
+  const PPCContext saved = ctx;
+  Store32(base, call_sp, saved.r1.u32);  // back chain
+  ctx.r1.u64 = call_sp;
+  ctx.r3.u64 = r3;
+  ctx.r4.u64 = r4;
+  fn(ctx, base);
+  ctx = saved;
+}
+
+template <size_t N>
+void HideLeaderboards(PPCContext& ctx, u8* base, uint32_t scene, const char* name,
+                      uint32_t leaderboards_offset, const uint32_t (&below)[N]) {
+  const uint32_t leaderboards = Load32(base, scene + leaderboards_offset);
+  const uint32_t next = Load32(base, scene + below[0]);
+  if (!leaderboards || !next) return;
+  // A position (3 floats) on the guest stack, below the caller's frame; calls go below it.
+  const uint32_t vec = (ctx.r1.u32 - 256) & ~15u;
+  const uint32_t call_sp = (vec - 128) & ~15u;
+  CallGuest(ctx, base, sub_820EA4C0, leaderboards, vec, call_sp);  // get position
+  const float top = LoadFloat(base, vec + 4);
+  CallGuest(ctx, base, sub_820EA4C0, next, vec, call_sp);
+  const float row = LoadFloat(base, vec + 4) - top;
+  CallGuest(ctx, base, sub_820ACA18, leaderboards, 0, call_sp);  // hide
+  for (const uint32_t offset : below) {
+    const uint32_t button = Load32(base, scene + offset);
+    if (!button) continue;
+    CallGuest(ctx, base, sub_820EA4C0, button, vec, call_sp);
+    Store32(base, vec + 4, std::bit_cast<uint32_t>(LoadFloat(base, vec + 4) - row));
+    CallGuest(ctx, base, sub_820EA520, button, vec, call_sp);  // set position
+  }
+  REXLOG_INFO("[menu] {}: Leaderboards hidden, {} buttons moved up {:.0f}", name, N, row);
+}
+
+}  // namespace
+
+// MainMenuScene's init (sub_820B5A70) finds its buttons. "Return to Arcade"'s own text comes
+// from the scene file, so it gets the relabelled table string; Leaderboards goes.
 REX_HOOK_RAW(sub_820B5A70) {
   const uint32_t scene = ctx.r3.u32;
   __imp__sub_820B5A70(ctx, base);
+  HideLeaderboards(ctx, base, scene, "main menu", kMainMenuLeaderboards,
+                   kMainMenuBelowLeaderboards);
   const uint32_t button = Load32(base, scene + kMainMenuReturnButton);
   const uint32_t text = Relabel(base, kReturnLabel, kOldLabel, kNewLabel);
   if (!button || !text) return;
@@ -100,4 +166,11 @@ REX_HOOK_RAW(sub_820B5A70) {
   ctx.r4.u64 = text;
   sub_820FE378(ctx, base);  // set an element's text (XM_SET_TEXT)
   ctx = saved;
+}
+
+// The in-game PauseScene's init (sub_820B6EA8): Leaderboards goes here too.
+REX_HOOK_RAW(sub_820B6EA8) {
+  const uint32_t scene = ctx.r3.u32;
+  __imp__sub_820B6EA8(ctx, base);
+  HideLeaderboards(ctx, base, scene, "pause menu", kPauseLeaderboards, kPauseBelowLeaderboards);
 }

@@ -49,6 +49,8 @@ enum class Lane : uint8_t {
   kPointerX1,
   kPointerX2,
   kPointerSteps,  // wheel turns and drag steps
+  kPointerLatch,  // a clicked trigger prompt, held until the next click
+  kPointerKeys,   // keyboard shortcuts of the pointer layer (Escape: Start)
   kScript,        // FABLEPUB_INPUT_SCRIPT button presses
   kCount,
 };

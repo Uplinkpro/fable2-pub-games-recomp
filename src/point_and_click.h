@@ -18,4 +18,7 @@ void Hover(float x, float y);
 /** A click or tap at a layout position. Any thread. */
 void Click(float x, float y);
 
+/** The Escape key: pause in the games, back on the menus. Any thread. */
+void Escape();
+
 }  // namespace fablepub::pnc

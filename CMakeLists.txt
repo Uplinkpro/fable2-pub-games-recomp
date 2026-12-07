@@ -31,6 +31,28 @@ rexglue_setup_host_library(fablepub_common)
 
 if (WIN32)
   add_executable(fablepub WIN32 src/main.cpp)
+  # The app icon is the game's own (FablePub.png, from the player's game files in assets\), so the
+  # repository carries no game artwork; without the game files the exe keeps the default icon.
+  # SDL gives the window the exe's first icon, so the title bar and taskbar show it too.
+  set(FABLEPUB_ICON_PNG "${CMAKE_CURRENT_SOURCE_DIR}/assets/FablePub.png")
+  if (EXISTS "${FABLEPUB_ICON_PNG}")
+    set(_ico "${CMAKE_CURRENT_BINARY_DIR}/fablepub.ico")
+    set(_rc "${CMAKE_CURRENT_BINARY_DIR}/fablepub_icon.rc")
+    add_custom_command(
+      OUTPUT "${_ico}"
+      COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
+              "${CMAKE_CURRENT_SOURCE_DIR}/tools/make-icon.ps1" -Png "${FABLEPUB_ICON_PNG}"
+              -Out "${_ico}"
+      DEPENDS "${FABLEPUB_ICON_PNG}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make-icon.ps1"
+      COMMENT "Building fablepub.ico from the game's icon"
+      VERBATIM
+    )
+    file(WRITE "${_rc}" "1 ICON \"${_ico}\"\n")
+    set_source_files_properties("${_rc}" PROPERTIES OBJECT_DEPENDS "${_ico}")
+    target_sources(fablepub PRIVATE "${_rc}")
+  else ()
+    message(STATUS "fablepub: no assets/FablePub.png, the exe gets the default icon")
+  endif ()
 else ()
   add_executable(fablepub src/main.cpp)
 endif ()
