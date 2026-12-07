@@ -13,6 +13,10 @@
 # input polling (needs the FABLEPUB_DIAG_HOOKS build option, on by default). Buttons: A B X Y LB RB
 # LT RT UP DOWN LEFT RIGHT START BACK. Prefix "k." to send a keystroke only (XUI menus, avoids
 # double presses) or "p." to hold the pad button only (the Flash games).
+# The script also takes mouse actions in layout coordinates (1280x720), played through the pointer
+# layer: click@640x360 rclick mclick x1click x2click wheel@-1 drag@100x360>900x360.
+# -Mouse posts real mouse messages to the game window instead (tools\post-mouse.ps1, positions as
+# fractions of the window): '12:click@0.5x0.5,14:wheel@-1'.
 # -Capture takes full-frame screenshots at those seconds and builds a contact sheet
 # (under %LOCALAPPDATA%\fablepub-recomp\shots). Logs go to %LOCALAPPDATA%\fablepub-recomp\logs.
 param(
@@ -21,6 +25,7 @@ param(
     [string]$LogLevel = 'info',
     [string]$Name = 'run',
     [string]$InputScript = '',
+    [string]$Mouse = '',
     [int[]]$Capture = @(),
     [string]$GameRoot = '',
     [switch]$FromShare,
@@ -61,11 +66,20 @@ $err = Join-Path $logDir "$Name-$stamp.stderr.log"
 foreach ($p in $log, $GameRoot) { if ($p -match '\s') { throw "path contains spaces: $p" } }
 $gameArgs = @("--game_data_root=$GameRoot", "--log.level=$LogLevel", "--log.file_name=$log") + $Extra
 if ($InputScript) { $env:FABLEPUB_INPUT_SCRIPT = $InputScript }
+# A scripted run ignores the real mouse, so a hand on the mouse cannot disturb it.
+if ($InputScript -and -not $Mouse) { $env:FABLEPUB_SCRIPT_ONLY = '1' }
 try {
     $proc = Start-Process -FilePath $exe -ArgumentList $gameArgs -WorkingDirectory $root `
         -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
 } finally {
     Remove-Item Env:FABLEPUB_INPUT_SCRIPT -ErrorAction SilentlyContinue
+    Remove-Item Env:FABLEPUB_SCRIPT_ONLY -ErrorAction SilentlyContinue
+}
+
+$mouseJob = $null
+if ($Mouse) {
+    $mouseJob = Start-Job -ScriptBlock { param($tool, $id, $actions) & $tool -ProcessId $id -Script $actions } `
+        -ArgumentList (Join-Path $root 'tools\post-mouse.ps1'), $proc.Id, $Mouse
 }
 
 $shotDir = Join-Path $work 'shots'
@@ -81,6 +95,9 @@ if (-not $proc.WaitForExit([int][Math]::Max(0, ($Seconds - $elapsed) * 1000))) {
     "exited with code $($proc.ExitCode)"
 }
 Start-Sleep -Milliseconds 500
+if ($mouseJob) {
+    Receive-Job $mouseJob -Wait -AutoRemoveJob | ForEach-Object { "mouse: $_" }
+}
 $main = if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) { $log } else { $out }
 "log: $main"
 if ($Capture) {

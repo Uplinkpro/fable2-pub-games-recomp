@@ -12,6 +12,7 @@
 
 #include "fablepub_app.h"
 #include "generated/default/fablepub_init.h"
+#include "pointer_input.h"
 
 class FablepubApp;
 
@@ -29,6 +30,15 @@ class FablepubApp : public rex::app::TitleApp {
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     if (auto result = TitleApp::OnConfigure(settings); !result) {
       return result;
+    }
+    registry_ = &settings;
+    if (auto result = settings.Register(pointer_settings_); !result) {
+      REXLOG_WARN("fablepub: could not register the fablepub.* settings");
+    }
+    // Hide an idle mouse cursor; moving the mouse shows it again.
+    if (auto result = settings.SetText(rex::SettingLayer::kTitle, "ui.cursor_timeout", "3");
+        !result) {
+      REXLOG_WARN("fablepub: could not default ui.cursor_timeout to 3");
     }
     // Full XBLA license (bit 0). The default 0 runs the game as the trial ("Unlock Full Game").
     if (auto result = settings.SetText(rex::SettingLayer::kTitle, "kernel.license_mask", "1");
@@ -48,6 +58,35 @@ class FablepubApp : public rex::app::TitleApp {
 #endif
     return {};
   }
+
+  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    if (auto result = TitleApp::OnTitleLaunch(title); !result) {
+      return result;
+    }
+    fablepub::pointer::Start(GetUI(), GetInput(), *registry_, pointer_settings_);
+    return {};
+  }
+
+  void OnStop() override {
+    TitleApp::OnStop();
+    fablepub::pointer::Stop();
+  }
+
+  // The main menu's "Exit Game" (the game's "Return to Arcade", see fablepub_hooks.cpp) ends the
+  // title normally: close the window, as the label says, instead of the runtime's "Title exited:
+  // Restart / Exit" prompt. Other exits (a crash, a data error) still show the prompt.
+  void OnTitleExit(rex::kernel::TitleExitReason reason) override {
+    if (reason != rex::kernel::TitleExitReason::kNormalExit) {
+      TitleApp::OnTitleExit(reason);
+      return;
+    }
+    REXLOG_INFO("fablepub: the game exited; closing");
+    rex::app::RequestShutdown(0);
+  }
+
+ private:
+  rex::SettingsRegistry* registry_ = nullptr;
+  fablepub::pointer::Settings pointer_settings_;
 };
 
 namespace fablepub {

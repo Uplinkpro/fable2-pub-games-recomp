@@ -23,9 +23,26 @@ A static recompilation of **Fable II Pub Games** (Xbox Live Arcade, 2008) to Win
 - Started by hand: saves, profile and achievements in `%APPDATA%\fablepub\user`; logs and settings next to `fablepub.exe`.
 - Started by RecompLauncher: everything in the game's `recompdata` folder.
 
+The main menu's "Return to Arcade" is "Exit Game" here, and it closes the game (English text; other languages keep the game's own label).
+
 ### Controls
 
 Any XInput controller works. To play on the keyboard, start with `--hid.mnk_mode=true`: Space is A, Backspace is B, Enter is Start, WASD is the stick, and Shift with the arrow keys is the D-pad.
+
+A mouse or a touch screen works on every screen, alongside the controller. Point at a menu item, card, bet spot or button prompt to highlight it, and click or tap it to choose it:
+
+| Mouse | Touch | Does |
+|---|---|---|
+| Move over an item | | Highlights it |
+| Left click an item | Tap it | Chooses it (menu items, cards, Keystone bet spots, banking and pause menu rows) |
+| Left click a button prompt ("A Spin", "B Back", "Y Bank", "Adjust Bet", …) | Tap it | Presses that button ("Adjust Bet" raises the bet one step) |
+| Right click, or hold the left button half a second | Press and hold half a second, then lift | B (back) |
+| Wheel | Swipe up or down | Move up or down (Spinnerbox: change the bet) |
+| Drag | Swipe | Move in that direction |
+| Middle click | | Y |
+| Back / forward side buttons | | LB / RB |
+
+A click on empty space does nothing, except on the title screen and on the Spinnerbox machine, where it is A (continue, spin), and while a tutorial page shows one prompt, where it answers that prompt. Turn it all off with `--fablepub.mouse=false`. An idle cursor hides after 3 seconds (`ui.cursor_timeout`).
 
 ## Building
 

@@ -81,11 +81,11 @@ window events (mouse / wheel / touch)
 - *Fallback:* parse the XUR v5 files offline for element rectangles and navigation order, then reach the clicked control with arrow keystrokes from the current focus.
 
 **Touch:**
-- Uses `TouchEvent` directly, with SDL's mouse emulation for touch turned off to avoid double events.
-- Tap = click; drag on lists = scroll; two-finger tap = B; long press = Y, for screens whose prompts use Y (Bank).
+- Milestone 1 uses SDL's mouse emulation: a tap is a left click and a swipe a left drag. The SDK's SDL driver drops finger events today (`src/ui/sdl3/sdl3_ui_driver.cpp` has no `SDL_EVENT_FINGER_*` case), so multi-finger gestures need an SDK patch that delivers them as `TouchEvent`. Then SDL's mouse emulation for touch is turned off to avoid double events.
+- Tap = click; swipe = D-pad steps (on lists, scroll); long press = B, like Windows' press-and-hold right click (changed from Y: B is needed far more often, and touch has no right button); two-finger tap = START (pause), once finger events arrive. Y and the other buttons: tap their on-screen prompts (milestones 3 and 4).
 - Touch targets get a small hit-slop, because the art was designed for a pad.
 
-**Settings:** `fablepub.mouse` (on by default) and `fablepub.touch` (on by default), plus `fablepub.hover_selects` (on) for players who prefer click-only.
+**Settings:** `fablepub.mouse` (on by default, milestone 1) and `fablepub.touch` (on by default), plus `fablepub.hover_selects` (on) for players who prefer click-only. The title layer also defaults `ui.cursor_timeout` to 3 seconds.
 
 ## 3. Screen inventory
 
@@ -113,6 +113,47 @@ window events (mouse / wheel / touch)
 6. **Validation.** Extend `FABLEPUB_INPUT_SCRIPT` with `move:x,y`, `click:x,y` and `wheel:n` so every screen has a scripted mouse session with captures, and rerun the controller sessions to make sure nothing regressed.
 
 Estimates are rough and assume the spikes in milestones 2 and 4 go the primary way.
+
+### Milestone 1 status (2026-12-06): done
+
+- **Virtual pad** (`src/virtual_pad.{h,cpp}`, always built). It owns the game's three input hooks, which used to be diagnostics only: `XInputGetState` (`sub_82197710`), `XInputGetKeystroke` (`sub_82197740`) and `XInputGetKeystrokeEx` (`sub_82197720`). Virtual buttons are ORed into user 0's pad state, and keystrokes (with repeat) are synthesized from their changes, as the runtime's `KeystrokeSynth` does for a real pad. Presses play on independent lanes (one per mouse button, one for wheel and drag steps, one for scripts).
+- **What the game polls.** The keystroke paths are polled once per frame on every screen. `XInputGetState` is polled only on the Flash screens (by `sub_820A1090` for the active user and by `sub_8213FC00`/`sub_8213FE00` for the screen), and not at all on XUI-only menus. The game ignores `dwPacketNumber` and finds presses from `wButtons` changes. So a press stays down until each path the game is currently polling has seen it: at least 70 ms when the Flash screens poll the pad (their movies sample on their own, slower frames), and two frames on keystroke-only menus. That keeps a menu press from still being held when the next screen starts reading the pad. This fixed the old "both paths react twice" problem of scripted input.
+- **Pointer layer** (`src/pointer_input.{h,cpp}`): an `IUIEventListener` registered at title launch. It maps window pixels to the 1280×720 layout with the presenter's own fit (`ComputePresentRect`, honouring `gpu.present_letterbox`). Global shortcuts: click or tap = A (on release), long press = B, drag or swipe = one D-pad step per 96 layout pixels, wheel = D-pad up/down (tilt = left/right), right = B, middle = Y, back/forward = LB/RB. The click that focuses the window is skipped, and nothing reaches the game while a runtime overlay holds input (`IsExclusiveInputActive`).
+- **Test tooling.** `FABLEPUB_INPUT_SCRIPT` (`scripts\run-game.ps1 -InputScript`) also takes pointer actions in layout coordinates (`click@640x360`, `hold@…`, `rclick`, `mclick`, `x1click`, `x2click`, `wheel@-1`, `drag@100x360>900x360`), played through the pointer layer. `-Mouse` posts real window messages instead (`tools\post-mouse.ps1`), which tests the SDL → listener → mapping path without moving the cursor.
+- **Checked** (Debug, scripted and posted-message sessions with captures): click past "Press A"; wheel and click through the main menu, Leaderboards' sign-in dialog, right click to cancel; patron menu → Last Played Game → Spinnerbox; click to spin (gold 100 → 99); drag steps; long press backs out of the patron menu; plain scripted `A`/`DOWN` (both paths) move exactly one step. A posted click at the centre of the 3840×2160 window maps to layout (640, 360).
+- **Not checked yet:** a real touch screen and a real mouse by hand.
+
+### Milestones 2–4 status (2026-12-06): done, with the gaps listed below
+
+Hover highlights and clicks choose on every screen type. The pointer layer now hands hovers and clicks to the guest thread (`pnc::Hover`/`pnc::Click`), and `src/point_and_click.cpp` applies them right before the game's XUI input pump (`sub_820BC068`, hooked). A scene with menu items of its own is driven by XUI; one with only button prompts (the card grids, the games) by its Flash movie (`src/flash_pointer.cpp`).
+
+**XUI internals** (`src/xui_tree.{h,cpp}`, read-only, from the generated code):
+- Handles: the low 16 bits index the table at `0x82507E48` (block pointers, 512 entries of 12 bytes per block, count at +544); an entry holds the generation, a valid bit and the object record. Records, one per class layer, chain through +4: +0 the layer's handle, +12 the object (its +0 is the object handle), +24 the class handle, +32 the class data (`sub_820F85C8`, `sub_820F8080`, `sub_820F7648`).
+- Element data: id +4, width/height +12/+16, first/last child +24/+28, next/previous sibling +32/+36, parent +40, position +48, scale +60, pivot +88, flags +240 (0x1 shown, 0x4 disabled). API functions next to `XuiElementGetChildById` (`0x820EA640`): GetFirstChild `0x820EA2B8`, GetPosition `0x820EA4C0`, GetId `0x820EA5E8`.
+- Class handles live in globals filled by XuiRegisterClass (`0x820F7238`): Element `0x825121C4`, Control `0x825121D0`, Scene `0x825121D8`, Button `0x825121DC`, NavButton `0x825121E0`, BackButton `0x825121E4`, Checkbox `0x825121E8`, ListItem `0x82512204`, List `0x82512210`, Image `0x82512230`, Text `0x825121BC`, Label `0x825121C0`.
+- Focus: per user at `0x82513A30 + 4·user`, else the shared slot `0x82512260` (XuiProcessInput `sub_820E8F58`). Menus use one or the other, so focus is set through the slot in use with XUI's own `sub_820E8B18(handle, user, 0)` (it falls back to children that can take focus).
+- Scenes are 1400×900 at (200, 200) in an 1800×1300 canvas that the game shows at 0.72, centred: layout = 0.72·p + (−8, −108).
+- Targets: shown, enabled Buttons/Checkboxes/ListItems/Edits in the focused element's scene. A button whose visual is `Button_A_Overlay`, `Button_B_Overlay`, … is an on-screen prompt and presses its pad button; `XuiButtonOffscreen` input catchers are skipped. Hit areas are the control plus its shown pictures (for prompts: icon and text).
+
+**Flash internals** (`src/flash_movie.{h,cpp}`):
+- GFx 2.x `GFxMovieView` through its vtable (`GFxMovieRoot`, `0x82051C30`): SetVariable +44, GetVariable +48, Invoke(path, result, format, …) +68, Invoke(path, result, args, count) +72; slot 0 is the deleting destructor (`sub_82427320`, hooked to forget dead movies). GFxValue is 16 bytes: type at +0 (2 boolean, 3 number, 4 string), value at +8. Calls run on the guest thread with scratch space carved below the guest stack pointer, and every register is restored afterwards.
+- Movies are remembered when `sub_821454A0` creates them (menus) and when the game screen's update (`sub_8213FE00`) shows its movie at +44 (the games). The pointer drives the newest live movie other than the menu background and the logo.
+- The movies share XUI's 1800×1300 stage and view transform, so a layout point maps straight to the stage coordinates Flash's own `hitTest(x, y, true)` takes.
+
+**Flash adapters** (`src/flash_pointer.cpp`):
+- *Card grids* (CardMenu: table variants, patrons, inventory, concept art): `hitTest` on `_root.CardMovie<n>` finds the card (offset by `CardSetData<set>.StartingCardIndex` inside a card set); the selection is walked there with the menu's own `_root.cardMenu.Left/Right/Up/Down`, planned with CardMenu's wrap rules, so animations and sounds are the D-pad's. A click selects, then presses A once the selection has arrived. The gallery's tutorial question (`_root.TutorialChoice`) takes clicks on its two prompts.
+- *Game prompts*: Spinnerbox and Keystone show legends `_root.button1..5` whose icon picks its button by frame label (`"a"`, `"b"`, `"x"`, `"y"`, `"lt"`, `"rt"`); AS2 has no `_currentlabel`, so the frames are learned once per movie by stepping one icon through the labels and back within a single call. Fortune's Tower uses `_root.<A|B|X|Y|LT|RT|LS>button` and `…ButtonText`; the icon says whether a prompt is up (labels keep hit-testing when emptied), and the stick prompt ("Adjust Bet") steps the bet up like pushing the stick. Its tutorial hides those prompts (`SetButtonText` returns early) and shows its own panel, `_root.foregroundclip.Tutorial.TClip` with `A|B|LS|LT` prompts; the game waits for the panel's prompt and takes no other input, so while it shows one prompt any click answers it, and the last step's two (End Tutorial, Tips) need a hit. Keystone's notice prompt (`_root.notice.button1`, "Inside Bets") too. Games are told apart by class constants (`legendFadeTime` 0.25 in MageDice, 250 in Keystone; `YButtonText` in WizardsTower).
+- *Keystone bet spots*: the highlight clips `_root.overs.<name>over` are the hit areas (ids 0–15 arch, 16–45 inside; only the current group). Hover calls `pubGame.JumpToNewLocation(id, false)` and resets the bet-repeat flags as `Keystone.Bet` does; a click bets on the spot (A), moving there first when needed.
+- *Spinnerbox*: a click that hits no prompt spins (A).
+- *Overlay menus* (OverlayManager, all games: banking, pause, cash-out, merge, settings, tutorials…): `_root.overlays.overlay_*` with rows `line<N>`, highlight `select<N>` and prompts `button1..3`. The menus only redraw their highlight when their own navigation moves, so hover steps there with real D-pad presses (pad state only, one per 140 ms); a click on a row moves there and then presses A. An open overlay takes every click.
+
+**Checked** (Debug and Release, scripted pointer sessions with captures): main menu, patron menu and Select Game hover and click; Leaderboards' dialog; the "B Back" prompt; a click on empty space does nothing; the variant grid (hover cards 6 and 9, click card 2 flips its info, a locked card stays locked); Spinnerbox (click the Spin and Bank prompts, banking rows by hover, Cancel prompt); Keystone (hover arch stones 12 and 6, click to bet on 6 and on 15: gold 100 → 95 → 90); Fortune's Tower (click Deal, then Bank); the Cow and Corset (Spinnerbox) tutorial's first steps and the whole Fortune's Tower tutorial by clicks alone (Release, 2026-12-06: Adjust Bet to 15, two hands, Take Offer, End Tutorial back to the gallery).
+
+**Gaps:**
+- XUI lists (Leaderboards' rows need Live; the Controls list) and the Settings sliders: hover focuses, the wheel and drags move, but rows inside an `XuiList` and slider positions are not clicked directly yet.
+- Not tried yet: Keystone's inside-bet phase (same code, other spot group), the inventory, concept art and transfer card grids, the banking sub-menu (amount), the in-game pause menu.
+- Flash prompts have no hover highlight (the game has none for them either).
+- Touch: single-finger taps, holds and swipes through SDL's mouse emulation; multi-finger gestures still need the SDK patch.
 
 ## 5. Risks
 

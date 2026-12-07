@@ -14,7 +14,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-if (-not $Version) { $Version = (Get-Content (Join-Path $root 'VERSION') -TotalCount 1).Trim() }
+# version.txt, never VERSION: the project root is on the compiler's include path, and on Windows
+# `#include <version>` would pick up a file named VERSION.
+if (-not $Version) { $Version = (Get-Content (Join-Path $root 'version.txt') -TotalCount 1).Trim() }
 if ($Version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$') { throw "Version '$Version' is not like 1.2.3" }
 
 if (-not $SkipBuild) {

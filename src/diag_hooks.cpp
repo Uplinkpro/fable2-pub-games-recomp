@@ -6,6 +6,11 @@
 
 #include "generated/default/fablepub_funcs.h"
 
+#include "flash_movie.h"
+#include "pointer_input.h"
+#include "virtual_pad.h"
+#include "xui_tree.h"
+
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -142,9 +147,9 @@ REX_HOOK_RAW(sub_820BCE40) {  // load a file into memory (FablePub.xzp)
   REXLOG_INFO("[diag] load file to memory '{}' -> {:08X}", path, ctx.r3.u32);
 }
 // sub_820A5FF8 loads the localized string table and stores the locale subfolder (NULL for
-// English) at 0x82507DE4; sub_820F1CA8 compares old/new locale (0 = unchanged, normal for EN);
-// sub_820F88B0 is a generic string-assign helper (too noisy to trace).
-FABLEPUB_TRACE_CALL(sub_820A5FF8, "load string table (sub_820A5FF8)")
+// English) at 0x82507DE4 (hooked in fablepub_hooks.cpp, which logs it); sub_820F1CA8 compares
+// old/new locale (0 = unchanged, normal for EN); sub_820F88B0 is a generic string-assign helper
+// (too noisy to trace).
 FABLEPUB_TRACE_CALL(sub_820E66D0, "locale reload (sub_820E66D0)")
 
 // --- CarbonatedLogoScene init (sub_820A8D78) ----------------------------------------------------
@@ -153,225 +158,395 @@ REX_HOOK_RAW(sub_820A9260) {  // set the scene's background image path (wide str
   __imp__sub_820A9260(ctx, base);
   REXLOG_INFO("[diag] set background image '{}' -> {:08X}", path, ctx.r3.u32);
 }
-REX_HOOK_RAW(sub_821454A0) {  // create a Scaleform movie from a path (ASCII in r4)
-  const std::string path = ReadAscii(base, ctx.r4.u32);
-  __imp__sub_821454A0(ctx, base);
-  REXLOG_INFO("[diag] create flash movie '{}' -> {:08X}", path, ctx.r3.u32);
-}
+// Movie creation (sub_821454A0) is logged by flash_movie.cpp.
 FABLEPUB_TRACE_CALL(sub_820A8D78, "CarbonatedLogoScene init")
+
+// --- Scripted input (env FABLEPUB_INPUT_SCRIPT) --------------------------------------------------
+// Entries "seconds:action", separated by "," or ";", timed from process start:
+//   A B X Y LB RB LT RT UP DOWN LEFT RIGHT START BACK LS RS   a pad button press; "k.A" reaches
+//                                                            only the keystroke path, "p.A" only
+//                                                            XInputGetState
+//   click@640x360                    a left click (or tap) at a layout position (1280x720)
+//   hold@640x360                     a long press (0.7 s)
+//   rclick  mclick  x1click  x2click the other mouse buttons
+//   wheel@-2                         wheel turns, positive away from the player
+//   drag@100x360>900x360             a left drag over 0.4 s
+// Buttons go through the virtual pad and mouse actions through the pointer layer, the same path
+// real input takes.
+namespace {
+using fablepub::pointer::ScriptAction;
+
+struct ScriptEvent {
+  double at = 0.0;
+  bool pointer = false;
+  bool dump = false;  // log the live XUI tree
+  std::string probe;  // log variables of the movie with this name
+  uint32_t buttons = 0;
+  fablepub::vpad::Channel channel = fablepub::vpad::kBoth;
+  ScriptAction action = ScriptAction::kMove;
+  rex::MouseButton mouse = rex::MouseButton::kLeft;
+  float x = 0.0f, y = 0.0f, wheel = 0.0f;
+  std::string text;  // logged when the entry starts, empty for its later steps
+};
+
+struct InputScript {
+  std::vector<ScriptEvent> events;  // in time order
+  size_t next = 0;
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+};
+InputScript g_input_script;  // constructed at static init, so times count from process start
+
+bool ParsePoint(std::string_view text, float& x, float& y) {
+  const size_t sep = text.find('x');
+  if (sep == std::string_view::npos) return false;
+  x = std::strtof(std::string(text.substr(0, sep)).c_str(), nullptr);
+  y = std::strtof(std::string(text.substr(sep + 1)).c_str(), nullptr);
+  return true;
+}
+
+bool ParseEntry(std::vector<ScriptEvent>& out, double at, std::string_view entry) {
+  const size_t at_sign = entry.find('@');
+  const std::string_view verb = entry.substr(0, at_sign);
+  const std::string_view arg =
+      at_sign == std::string_view::npos ? std::string_view() : entry.substr(at_sign + 1);
+  bool first = true;
+  auto pointer = [&](double t, ScriptAction action, rex::MouseButton mouse, float x, float y,
+                     float wheel = 0.0f) {
+    ScriptEvent e;
+    e.at = t;
+    e.pointer = true;
+    e.action = action;
+    e.mouse = mouse;
+    e.x = x;
+    e.y = y;
+    e.wheel = wheel;
+    if (first) e.text = std::string(entry);
+    first = false;
+    out.push_back(std::move(e));
+  };
+  static const std::pair<std::string_view, rex::MouseButton> kClicks[] = {
+      {"click", rex::MouseButton::kLeft},  {"rclick", rex::MouseButton::kRight},
+      {"mclick", rex::MouseButton::kMiddle}, {"x1click", rex::MouseButton::kX1},
+      {"x2click", rex::MouseButton::kX2}};
+  for (const auto& [name, mouse] : kClicks) {
+    if (verb != name) continue;
+    float x = 640.0f, y = 360.0f;
+    if (!arg.empty() && !ParsePoint(arg, x, y)) return false;
+    pointer(at, ScriptAction::kDown, mouse, x, y);
+    pointer(at + 0.08, ScriptAction::kUp, mouse, x, y);
+    return true;
+  }
+  if (verb == "dumpxui" || verb == "flashprobe") {
+    ScriptEvent e;
+    e.at = at;
+    e.dump = verb == "dumpxui";
+    e.probe = verb == "flashprobe" ? std::string(arg) : std::string();
+    e.text = std::string(entry);
+    out.push_back(std::move(e));
+    return true;
+  }
+  if (verb == "move") {  // hover
+    float x = 640.0f, y = 360.0f;
+    if (!ParsePoint(arg, x, y)) return false;
+    pointer(at, ScriptAction::kMove, rex::MouseButton::kLeft, x, y);
+    return true;
+  }
+  if (verb == "hold") {  // a long press
+    float x = 640.0f, y = 360.0f;
+    if (!arg.empty() && !ParsePoint(arg, x, y)) return false;
+    pointer(at, ScriptAction::kDown, rex::MouseButton::kLeft, x, y);
+    pointer(at + 0.7, ScriptAction::kUp, rex::MouseButton::kLeft, x, y);
+    return true;
+  }
+  if (verb == "wheel") {
+    pointer(at, ScriptAction::kWheel, rex::MouseButton::kLeft, 0.0f, 0.0f,
+            std::strtof(std::string(arg).c_str(), nullptr));
+    return true;
+  }
+  if (verb == "drag") {
+    const size_t sep = arg.find('>');
+    float x0, y0, x1, y1;
+    if (sep == std::string_view::npos || !ParsePoint(arg.substr(0, sep), x0, y0) ||
+        !ParsePoint(arg.substr(sep + 1), x1, y1)) {
+      return false;
+    }
+    constexpr int kSteps = 8;
+    pointer(at, ScriptAction::kDown, rex::MouseButton::kLeft, x0, y0);
+    for (int i = 1; i <= kSteps; ++i) {
+      const float f = static_cast<float>(i) / kSteps;
+      pointer(at + 0.05 * i, ScriptAction::kMove, rex::MouseButton::kLeft, x0 + (x1 - x0) * f,
+              y0 + (y1 - y0) * f);
+    }
+    pointer(at + 0.05 * kSteps + 0.05, ScriptAction::kUp, rex::MouseButton::kLeft, x1, y1);
+    return true;
+  }
+  ScriptEvent e;
+  e.at = at;
+  e.text = std::string(entry);
+  std::string_view name = entry;
+  if (name.starts_with("k.")) {
+    e.channel = fablepub::vpad::kKeystrokes;
+    name.remove_prefix(2);
+  } else if (name.starts_with("p.")) {
+    e.channel = fablepub::vpad::kPadState;
+    name.remove_prefix(2);
+  }
+  e.buttons = fablepub::vpad::ButtonFromName(name.data(), name.size());
+  if (!e.buttons) return false;
+  out.push_back(std::move(e));
+  return true;
+}
+
+void LoadInputScript(InputScript& script) {
+  const char* env = std::getenv("FABLEPUB_INPUT_SCRIPT");
+  if (!env) return;
+  std::string_view rest(env);
+  size_t entries = 0;
+  while (!rest.empty()) {
+    const size_t end = rest.find_first_of(",;");
+    const std::string_view item = rest.substr(0, end);
+    rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
+    const size_t colon = item.find(':');
+    if (colon == std::string_view::npos) continue;
+    const double at = std::strtod(std::string(item.substr(0, colon)).c_str(), nullptr);
+    if (ParseEntry(script.events, at, item.substr(colon + 1))) {
+      ++entries;
+    } else {
+      REXLOG_WARN("[input] script entry '{}' not understood", item);
+    }
+  }
+  std::stable_sort(script.events.begin(), script.events.end(),
+                   [](const ScriptEvent& a, const ScriptEvent& b) { return a.at < b.at; });
+  REXLOG_INFO("[input] script '{}': {} entries", env, entries);
+}
+
+// Logs what GetVariable and Invoke return for the card menus and games (Flash research).
+void FlashProbe(PPCContext& ctx, u8* base, const std::string& name) {
+  using fablepub::flash::Value;
+  fablepub::flash::LogMovies();
+  const uint32_t movie = fablepub::flash::FindMovie(name.c_str());
+  REXLOG_INFO("[flash] probe '{}': movie {:08X}", name, movie);
+  if (!movie) return;
+  auto show = [&](const std::string& path) {
+    Value v;
+    const bool ok = fablepub::flash::GetVariable(ctx, base, movie, path.c_str(), v);
+    REXLOG_INFO("[flash]   {} = ok {} type {} num {} bool {} text '{}'", path, ok, v.type, v.number,
+                v.boolean, v.text);
+    return v;
+  };
+  for (const char* path : {"_root.cardMenu.cardsPerRow", "_root.cardMenu.cardsPerColumn",
+                           "_root.cardMenu.selectedCard", "_root.cardMenu.numberOfSelections",
+                           "_root.cardMenu.numberOfCards", "_root.cardMenu.SetSelectionMode",
+                           "pubGame.variantName", "_root._width", "_root._height", "_root._xscale",
+                           "_root._xmouse"}) {
+    show(path);
+  }
+  for (int n = 1; n <= 6; ++n) {
+    const std::string clip = "_root.button" + std::to_string(n);
+    Value x, y, w, h, alpha, frame;
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._x").c_str(), x);
+    if (x.type == fablepub::flash::kUndefined) continue;
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._y").c_str(), y);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._width").c_str(), w);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._height").c_str(), h);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._alpha").c_str(), alpha);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + ".button._currentframe").c_str(), frame);
+    REXLOG_INFO("[flash]   {} at ({:.1f}, {:.1f}) size {:.1f}x{:.1f} alpha {:.0f} icon frame {} "
+                "-> layout ({:.0f}, {:.0f})",
+                clip, x.number, y.number, w.number, h.number, alpha.number, frame.number,
+                0.72 * x.number - 8, 0.72 * y.number - 108);
+  }
+  for (int id = 0; id < 16; ++id) {  // Keystone arch spots
+    const std::string clip = "_root.overs.out" + std::to_string(id + 3) + "over";
+    Value x, y, w, h, alpha;
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._x").c_str(), x);
+    if (x.type == fablepub::flash::kUndefined) break;
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._y").c_str(), y);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._width").c_str(), w);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._height").c_str(), h);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._alpha").c_str(), alpha);
+    // Where it really is: the centre of the stage points its hitTest accepts.
+    Value ox, oy, sx, sy;
+    fablepub::flash::GetVariable(ctx, base, movie, "_root.overs._x", ox);
+    fablepub::flash::GetVariable(ctx, base, movie, "_root.overs._y", oy);
+    fablepub::flash::GetVariable(ctx, base, movie, "_root.overs._xscale", sx);
+    fablepub::flash::GetVariable(ctx, base, movie, "_root.overs._yscale", sy);
+    const double guess_x = ox.number + sx.number / 100.0 * (x.number + w.number / 2);
+    const double guess_y = oy.number + sy.number / 100.0 * (y.number + h.number / 2);
+    double sum_x = 0, sum_y = 0;
+    int hits = 0;
+    for (int gy = -6; gy <= 6; ++gy) {
+      for (int gx = -6; gx <= 6; ++gx) {
+        const double px = guess_x + gx * 25.0, py = guess_y + gy * 25.0;
+        Value r;
+        fablepub::flash::Invoke(ctx, base, movie, (clip + ".hitTest").c_str(),
+                                {fablepub::flash::Arg::Number(px), fablepub::flash::Arg::Number(py),
+                                 fablepub::flash::Arg::Bool(true)},
+                                &r);
+        if (r.AsBool()) {
+          sum_x += px;
+          sum_y += py;
+          ++hits;
+        }
+      }
+    }
+    REXLOG_INFO("[flash]   {} local ({:.1f}, {:.1f}) size {:.1f}x{:.1f} alpha {:.0f}; overs at "
+                "({:.1f}, {:.1f}) scale {:.0f}%; {} hits, centre layout ({:.0f}, {:.0f})",
+                clip, x.number, y.number, w.number, h.number, alpha.number, ox.number, oy.number,
+                sx.number, hits, hits ? 0.72 * sum_x / hits - 8 : 0.0,
+                hits ? 0.72 * sum_y / hits - 108 : 0.0);
+  }
+  show("pubGame.current");
+  show("pubGame.blockGameInput");
+  // Fortune's Tower prompts: root-level clips, so _x/_y are stage coordinates.
+  // Fortune's Tower's tutorial panel: nested clips, so scan the whole stage for their hits.
+  if (Value panel = show("_root.foregroundclip.Tutorial._alpha"); panel.AsNumber() > 50.0) {
+    for (const char* name : {"TClip", "TClip.Abutton", "TClip.AButtonText", "TClip.Bbutton",
+                             "TClip.BButtonText", "TClip.LSbutton", "TClip.LSButtonText",
+                             "TClip.LTbutton", "TClip.LTButtonText"}) {
+      const std::string clip = std::string("_root.foregroundclip.Tutorial.") + name;
+      Value alpha;
+      fablepub::flash::GetVariable(ctx, base, movie, (clip + "._alpha").c_str(), alpha);
+      double sum_x = 0, sum_y = 0, min_x = 1e9, min_y = 1e9, max_x = -1e9, max_y = -1e9;
+      int hits = 0;
+      for (double py = 0; py < 1300; py += 20) {
+        for (double px = 0; px < 1800; px += 20) {
+          Value r;
+          fablepub::flash::Invoke(ctx, base, movie, (clip + ".hitTest").c_str(),
+                                  {fablepub::flash::Arg::Number(px),
+                                   fablepub::flash::Arg::Number(py),
+                                   fablepub::flash::Arg::Bool(true)},
+                                  &r);
+          if (!r.AsBool()) continue;
+          sum_x += px;
+          sum_y += py;
+          min_x = std::min(min_x, px), max_x = std::max(max_x, px);
+          min_y = std::min(min_y, py), max_y = std::max(max_y, py);
+          ++hits;
+        }
+      }
+      auto lx = [](double v) { return 0.72 * v - 8; };
+      auto ly = [](double v) { return 0.72 * v - 108; };
+      REXLOG_INFO("[flash]   {} alpha {:.0f}: {} hits, centre layout ({:.0f}, {:.0f}), box "
+                  "({:.0f}, {:.0f})-({:.0f}, {:.0f})",
+                  clip, alpha.number, hits, hits ? lx(sum_x / hits) : 0.0,
+                  hits ? ly(sum_y / hits) : 0.0, hits ? lx(min_x) : 0.0, hits ? ly(min_y) : 0.0,
+                  hits ? lx(max_x) : 0.0, hits ? ly(max_y) : 0.0);
+    }
+  }
+  for (const char* name : {"Abutton", "AButtonText", "Bbutton", "BButtonText", "Xbutton",
+                           "Ybutton", "YButtonText", "LTbutton", "RTbutton", "LSbutton",
+                           "LSButtonText"}) {
+    const std::string clip = std::string("_root.") + name;
+    Value x, y, w, h, alpha;
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._x").c_str(), x);
+    if (x.type == fablepub::flash::kUndefined) continue;
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._y").c_str(), y);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._width").c_str(), w);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._height").c_str(), h);
+    fablepub::flash::GetVariable(ctx, base, movie, (clip + "._alpha").c_str(), alpha);
+    double sum_x = 0, sum_y = 0;
+    int hits = 0;
+    for (int gy = -8; gy <= 8; ++gy) {
+      for (int gx = -12; gx <= 12; ++gx) {
+        const double px = x.number + gx * 20.0, py = y.number + gy * 12.0;
+        Value r;
+        fablepub::flash::Invoke(ctx, base, movie, (clip + ".hitTest").c_str(),
+                                {fablepub::flash::Arg::Number(px), fablepub::flash::Arg::Number(py),
+                                 fablepub::flash::Arg::Bool(true)},
+                                &r);
+        if (r.AsBool()) {
+          sum_x += px;
+          sum_y += py;
+          ++hits;
+        }
+      }
+    }
+    REXLOG_INFO("[flash]   {} at ({:.1f}, {:.1f}) size {:.1f}x{:.1f} alpha {:.0f}; {} hits, centre "
+                "layout ({:.0f}, {:.0f})",
+                clip, x.number, y.number, w.number, h.number, alpha.number, hits,
+                hits ? 0.72 * sum_x / hits - 8 : 0.0, hits ? 0.72 * sum_y / hits - 108 : 0.0);
+  }
+  for (int c = 0; c < 16; ++c) {
+    const std::string card = "_root.CardMovie" + std::to_string(c);
+    Value x, y, w, h, vis;
+    fablepub::flash::GetVariable(ctx, base, movie, (card + "._x").c_str(), x);
+    if (x.type == fablepub::flash::kUndefined) break;
+    fablepub::flash::GetVariable(ctx, base, movie, (card + "._y").c_str(), y);
+    fablepub::flash::GetVariable(ctx, base, movie, (card + "._width").c_str(), w);
+    fablepub::flash::GetVariable(ctx, base, movie, (card + "._height").c_str(), h);
+    fablepub::flash::GetVariable(ctx, base, movie, (card + "._visible").c_str(), vis);
+    Value hit_center, hit_far;
+    const bool ok = fablepub::flash::Invoke(
+        ctx, base, movie, (card + ".hitTest").c_str(),
+        {fablepub::flash::Arg::Number(x.number), fablepub::flash::Arg::Number(y.number),
+         fablepub::flash::Arg::Bool(true)},
+        &hit_center);
+    fablepub::flash::Invoke(ctx, base, movie, (card + ".hitTest").c_str(),
+                            {fablepub::flash::Arg::Number(5.0), fablepub::flash::Arg::Number(5.0),
+                             fablepub::flash::Arg::Bool(true)},
+                            &hit_far);
+    REXLOG_INFO("[flash]   {} at ({:.1f}, {:.1f}) size {:.1f}x{:.1f} visible {} hitTest centre "
+                "{} (ok {} type {}) corner {}",
+                card, x.number, y.number, w.number, h.number, vis.AsBool(), hit_center.AsBool(), ok,
+                hit_center.type, hit_far.AsBool());
+  }
+}
+
+// Plays the entries that are due. Guest thread, once per frame.
+void RunInputScript(PPCContext& ctx, u8* base) {
+  InputScript& s = g_input_script;
+  static std::once_flag once;
+  std::call_once(once, [&] { LoadInputScript(s); });
+  if (s.next >= s.events.size()) return;
+  const double t =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - s.start).count();
+  for (; s.next < s.events.size() && t >= s.events[s.next].at; ++s.next) {
+    const ScriptEvent& e = s.events[s.next];
+    if (!e.text.empty()) REXLOG_INFO("[input] t={:.1f}s {}", t, e.text);
+    if (e.dump) {
+      fablepub::xui::DumpTree(base);
+    } else if (!e.probe.empty()) {
+      FlashProbe(ctx, base, e.probe);
+    } else if (e.pointer) {
+      fablepub::pointer::Inject(e.action, e.mouse, e.x, e.y, e.wheel);
+    } else {
+      fablepub::vpad::Tap(fablepub::vpad::Lane::kScript, e.buttons, e.channel);
+    }
+  }
+}
+}  // namespace
 
 // --- Frame loop activity ------------------------------------------------------------------------
 // main (sub_820A1688) loops update (sub_820A1090) + render (sub_820A1358). Count what each frame
-// does and log a summary every 300 frames, to compare with Xenia (which polls
-// XamInputGetKeystrokeEx and XNotifyGetNext every frame on this screen).
+// does and log a summary every 300 frames. The keystroke paths are polled once per frame on every
+// screen; XInputGetState only on the Flash screens.
 namespace {
 struct FrameStats {
-  std::atomic<uint32_t> update{0}, render{0}, keystroke{0}, keystroke_ok{0}, pad_state{0},
-      signin_query{0}, last_signin{0xFFFFFFFF}, last_keystroke_ret{0};
+  std::atomic<uint32_t> update{0}, render{0}, signin_query{0}, last_signin{0xFFFFFFFF};
 };
 FrameStats g_stats;
 }  // namespace
 
-REX_HOOK_RAW(sub_820A1090) {  // per-frame update (calls XNotifyGetNext)
+REX_HOOK_RAW(sub_820A1090) {  // per-frame update (calls XNotifyGetNext and polls the pad)
   g_stats.update++;
+  RunInputScript(ctx, base);
   __imp__sub_820A1090(ctx, base);
 }
 REX_HOOK_RAW(sub_820A1358) {  // per-frame render
   const uint32_t n = ++g_stats.render;
   __imp__sub_820A1358(ctx, base);
   if (n % 300 == 0) {
+    const fablepub::vpad::Stats& input = fablepub::vpad::GetStats();
     REXLOG_INFO(
-        "[diag] frames={} updates={} keystroke polls={} (ok={}, last ret={:08X}) pad polls={} "
-        "signin queries={} (last state={})",
-        n, g_stats.update.load(), g_stats.keystroke.load(), g_stats.keystroke_ok.load(),
-        g_stats.last_keystroke_ret.load(), g_stats.pad_state.load(), g_stats.signin_query.load(),
-        g_stats.last_signin.load());
+        "[diag] frames={} updates={} keystroke polls={} (real={}, virtual={}, last ret={:08X}) "
+        "pad polls={} signin queries={} (last state={})",
+        n, g_stats.update.load(), input.keystroke_polls.load(), input.keystroke_real.load(),
+        input.keystroke_injected.load(), input.last_keystroke_ret.load(), input.pad_polls.load(),
+        g_stats.signin_query.load(), g_stats.last_signin.load());
   }
-}
-// --- Scripted input (env FABLEPUB_INPUT_SCRIPT) --------------------------------------------------
-// The game reads buttons through XInputGetKeystroke wrappers: sub_82197740(user, flags, pKeystroke)
-// and sub_82197720(pUser, flags, pKeystroke), both ending in XamInputGetKeystrokeEx. When the
-// variable is set, e.g. "24:A,34:START", each entry is delivered as a key-down at that many seconds
-// after process start, then a key-up five polls later, through the same path a real pad uses.
-namespace {
-struct ScriptedKey {
-  double at;
-  uint16_t vk;
-  std::string name;
-  bool keystroke = true;  // deliver through XInputGetKeystroke (XUI menus)
-  bool pad = true;        // hold in XInputGetState (the Flash games)
-};
-struct InputScript {
-  std::mutex mutex;
-  std::vector<ScriptedKey> keys;
-  size_t next = 0;
-  int up_in_polls = -1;
-  uint16_t up_vk = 0;
-  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-};
-InputScript g_input_script;  // constructed at static init, so times count from process start
-
-InputScript& Script() {
-  InputScript& script = g_input_script;
-  static std::once_flag once;
-  std::call_once(once, [] {
-    const char* env = std::getenv("FABLEPUB_INPUT_SCRIPT");
-    if (!env) return;
-    static const std::pair<std::string_view, uint16_t> kButtons[] = {
-        {"A", 0x5800},      {"B", 0x5801},     {"X", 0x5802},     {"Y", 0x5803},
-        {"RB", 0x5804},     {"LB", 0x5805},    {"LT", 0x5806},    {"RT", 0x5807},
-        {"UP", 0x5810},     {"DOWN", 0x5811},  {"LEFT", 0x5812},  {"RIGHT", 0x5813},
-        {"START", 0x5814},  {"BACK", 0x5815}};
-    std::string_view rest(env);
-    while (!rest.empty()) {
-      const size_t end = rest.find_first_of(",;");
-      std::string_view item = rest.substr(0, end);
-      rest = end == std::string_view::npos ? std::string_view() : rest.substr(end + 1);
-      const size_t colon = item.find(':');
-      if (colon == std::string_view::npos) continue;
-      const double at = std::strtod(std::string(item.substr(0, colon)).c_str(), nullptr);
-      std::string_view name = item.substr(colon + 1);
-      // "k.A" = keystroke only, "p.A" = pad state only, "A" = both. XUI menus read keystrokes and
-      // some also react to the pad, so menu navigation is safest with "k.".
-      bool keystroke = true, pad = true;
-      if (name.starts_with("k.")) pad = false, name.remove_prefix(2);
-      else if (name.starts_with("p.")) keystroke = false, name.remove_prefix(2);
-      for (const auto& [button, vk] : kButtons) {
-        if (button == name) script.keys.push_back({at, vk, std::string(name), keystroke, pad});
-      }
-    }
-    REXLOG_INFO("[input] script '{}': {} key presses", env, script.keys.size());
-  });
-  return script;
 }
 
-// Returns true when a scripted key event is due, with its virtual key and keystroke flags.
-bool NextScriptedKey(uint16_t& vk, uint16_t& flags, std::string& name, double& t) {
-  InputScript& s = Script();
-  std::lock_guard lock(s.mutex);
-  t = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.start).count();
-  if (s.up_in_polls > 0) {
-    --s.up_in_polls;
-    return false;
-  }
-  if (s.up_in_polls == 0) {
-    s.up_in_polls = -1;
-    vk = s.up_vk;
-    flags = 0x0002;  // XINPUT_KEYSTROKE_KEYUP
-    name = "up";
-    return true;
-  }
-  while (s.next < s.keys.size() && !s.keys[s.next].keystroke && t >= s.keys[s.next].at) {
-    ++s.next;  // pad-only entries are not keystrokes
-  }
-  if (s.next < s.keys.size() && t >= s.keys[s.next].at) {
-    vk = s.keys[s.next].vk;
-    name = s.keys[s.next].name;
-    flags = 0x0001;  // XINPUT_KEYSTROKE_KEYDOWN
-    s.up_vk = vk;
-    s.up_in_polls = 5;
-    ++s.next;
-    return true;
-  }
-  return false;
-}
-
-void Store16(u8* base, uint32_t addr, uint16_t v) {
-  base[addr] = static_cast<u8>(v >> 8);
-  base[addr + 1] = static_cast<u8>(v);
-}
-
-// Called after the original wrapper ran; injects a scripted keystroke if one is due.
-void AfterKeystrokePoll(PPCContext& ctx, u8* base, uint32_t keystroke, uint32_t user_ptr) {
-  g_stats.keystroke++;
-  g_stats.last_keystroke_ret = ctx.r3.u32;
-  if (ctx.r3.u32 == 0) g_stats.keystroke_ok++;
-  uint16_t vk = 0, flags = 0;
-  std::string name;
-  double t = 0;
-  if (ctx.r3.u32 == 0 || !keystroke || !NextScriptedKey(vk, flags, name, t)) return;
-  Store16(base, keystroke + 0, vk);     // VirtualKey
-  Store16(base, keystroke + 2, 0);      // Unicode
-  Store16(base, keystroke + 4, flags);  // Flags
-  base[keystroke + 6] = 0;              // UserIndex
-  base[keystroke + 7] = 0;              // HidCode
-  if (user_ptr) std::memset(base + user_ptr, 0, 4);
-  ctx.r3.u64 = 0;  // ERROR_SUCCESS
-  REXLOG_INFO("[input] t={:.1f}s {} {:04X} ({})", t, flags == 1 ? "down" : "up", vk, name);
-}
-}  // namespace
-
-REX_HOOK_RAW(sub_82197740) {  // XInputGetKeystroke(user, flags, pKeystroke)
-  const uint32_t keystroke = ctx.r5.u32;
-  __imp__sub_82197740(ctx, base);
-  AfterKeystrokePoll(ctx, base, keystroke, 0);
-}
-REX_HOOK_RAW(sub_82197720) {  // XInputGetKeystrokeEx(pUser, flags, pKeystroke)
-  const uint32_t keystroke = ctx.r5.u32, user_ptr = ctx.r3.u32;
-  __imp__sub_82197720(ctx, base);
-  AfterKeystrokePoll(ctx, base, keystroke, user_ptr);
-}
-// XInputGetState(user, pState): the Flash games poll the pad state every frame instead of the
-// keystroke queue. Each scripted press is also held in wButtons for 150 ms.
-// XINPUT_STATE: dwPacketNumber @0, wButtons @4, bLeftTrigger @6, bRightTrigger @7, thumbs @8.
-namespace {
-uint16_t PadMaskFor(uint16_t vk) {
-  switch (vk) {
-    case 0x5800: return 0x1000;  // A
-    case 0x5801: return 0x2000;  // B
-    case 0x5802: return 0x4000;  // X
-    case 0x5803: return 0x8000;  // Y
-    case 0x5804: return 0x0200;  // RB
-    case 0x5805: return 0x0100;  // LB
-    case 0x5810: return 0x0001;  // D-pad up
-    case 0x5811: return 0x0002;  // D-pad down
-    case 0x5812: return 0x0004;  // D-pad left
-    case 0x5813: return 0x0008;  // D-pad right
-    case 0x5814: return 0x0010;  // START
-    case 0x5815: return 0x0020;  // BACK
-    default: return 0;
-  }
-}
-// Buttons and trigger values the script holds at this moment.
-void ScriptedPadState(uint16_t& buttons, uint8_t& lt, uint8_t& rt) {
-  InputScript& s = Script();
-  std::lock_guard lock(s.mutex);
-  const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.start).count();
-  buttons = 0;
-  lt = rt = 0;
-  for (const ScriptedKey& k : s.keys) {
-    if (!k.pad || t < k.at || t >= k.at + 0.15) continue;
-    buttons |= PadMaskFor(k.vk);
-    if (k.vk == 0x5806) lt = 255;
-    if (k.vk == 0x5807) rt = 255;
-  }
-}
-std::atomic<uint32_t> g_injected_packet{0};
-}  // namespace
-
-REX_HOOK_RAW(sub_82197710) {  // XInputGetState(user, pState)
-  const uint32_t state = ctx.r4.u32;
-  __imp__sub_82197710(ctx, base);
-  g_stats.pad_state++;
-  uint16_t buttons;
-  uint8_t lt, rt;
-  ScriptedPadState(buttons, lt, rt);
-  if (!state || (!buttons && !lt && !rt)) return;
-  if (ctx.r3.u32 != 0) {  // no real pad: report a connected, idle one
-    std::memset(base + state, 0, 16);
-  }
-  const uint16_t held = static_cast<uint16_t>(base[state + 4] << 8 | base[state + 5]) | buttons;
-  Store16(base, state + 4, held);
-  base[state + 6] = std::max<uint8_t>(base[state + 6], lt);
-  base[state + 7] = std::max<uint8_t>(base[state + 7], rt);
-  // A new packet number, so code that ignores unchanged packets sees the press.
-  const uint32_t packet = 0x80000000u | ++g_injected_packet;
-  base[state] = static_cast<u8>(packet >> 24);
-  base[state + 1] = static_cast<u8>(packet >> 16);
-  base[state + 2] = static_cast<u8>(packet >> 8);
-  base[state + 3] = static_cast<u8>(packet);
-  ctx.r3.u64 = 0;  // ERROR_SUCCESS
-}
 #define FABLEPUB_COUNT_SIGNIN(fn)             \
   REX_HOOK_RAW(fn) {                          \
     __imp__##fn(ctx, base);                   \
