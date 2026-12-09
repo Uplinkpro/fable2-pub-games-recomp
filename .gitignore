@@ -24,3 +24,6 @@ CMakeUserPresets.json
 # Local tooling state
 /.run/
 __pycache__/
+
+# Game artwork copied in to render the README banner (docs/brand/render-banner.ps1)
+/docs/brand/pubgames-logo.png
