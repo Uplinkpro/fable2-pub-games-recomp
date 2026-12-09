@@ -4,6 +4,7 @@
 
 #include "generated/default/fablepub_funcs.h"
 
+#include "fable_ui.h"
 #include "fablepub_app.h"
 
 #include <rex/logging/log_category.h>
@@ -15,9 +16,10 @@
 #include <string_view>
 
 // XShowAchievementsUI(user): the game asks the console to show its achievements screen. The
-// runtime only stubs XamShowAchievementsUI, so open the runtime's achievements overlay instead.
+// runtime only stubs XamShowAchievementsUI, so open our achievements screen in the game's style
+// (fable_ui.h), or the runtime's own overlay when the game's art could not be read.
 REX_HOOK_RAW(sub_821973D0) {
-  fablepub::ShowRuntimeOverlay("achievements");
+  if (!fablepub::fable_ui::ShowAchievements()) fablepub::ShowRuntimeOverlay("achievements");
   ctx.r3.u64 = 0;  // ERROR_SUCCESS
 }
 

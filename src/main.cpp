@@ -10,6 +10,11 @@
 #include <filesystem>
 #include <string>
 
+#include <rex/kernel/title_runtime.h>
+#include <rex/ui/dialog.h>
+#include <rex/xam/achievement_manager.h>
+
+#include "fable_ui.h"
 #include "fablepub_app.h"
 #include "generated/default/fablepub_init.h"
 #include "pointer_input.h"
@@ -64,6 +69,9 @@ class FablepubApp : public rex::app::TitleApp {
       return result;
     }
     fablepub::pointer::Start(GetUI(), GetInput(), *registry_, pointer_settings_);
+    // The runtime's own screens in the game's art and typeface, read from the player's copy.
+    fablepub::fable_ui::Install(GetUI(), GetInput(), title);
+    title_ = &title;
     return {};
   }
 
@@ -84,8 +92,12 @@ class FablepubApp : public rex::app::TitleApp {
     rex::app::RequestShutdown(0);
   }
 
+ public:
+  rex::kernel::TitleRuntime* GetTitle() const { return title_; }
+
  private:
   rex::SettingsRegistry* registry_ = nullptr;
+  rex::kernel::TitleRuntime* title_ = nullptr;
   fablepub::pointer::Settings pointer_settings_;
 };
 
@@ -96,6 +108,26 @@ void ShowRuntimeOverlay(std::string_view name) {
   if (!app) return;
   rex::ui::IUISystem& ui = app->GetUI();
   ui.PostTask([&ui, overlay = std::string(name)] { ui.ShowOverlay(overlay, true); });
+}
+
+void ShowTestPrompt(std::string_view title, std::string_view body) {
+  FablepubApp* app = g_app.load();
+  if (!app) return;
+  app->GetUI().ShowPrompt(
+      rex::ui::PromptConfig{.title = std::string(title),
+                            .body = std::string(body),
+                            .buttons = {"Restart", "Exit"}},
+      [](const rex::ui::PromptResult& result) {
+        REXLOG_INFO("fablepub: test prompt answered: {}",
+                    result.canceled ? std::string("cancelled") : std::to_string(result.button));
+      });
+}
+
+void UnlockAchievementForTest(unsigned id) {
+  FablepubApp* app = g_app.load();
+  if (!app || !app->GetTitle()) return;
+  app->GetTitle()->GetAchievementManager().UnlockAchievement(
+      id, rex::xam::AchievementNotification::kShow);
 }
 
 }  // namespace fablepub

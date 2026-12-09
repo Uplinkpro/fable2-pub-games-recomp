@@ -87,11 +87,23 @@ struct State {
   int repeat_bit = -1;
   bool repeating = false;
   Clock::time_point repeat_time;
+  // A screen of our own has the input (SetCapture): real key presses queue here instead.
+  bool capture = false;
+  std::deque<uint16_t> captured;
 };
+
+constexpr uint32_t kErrorEmpty = 0x10D2;  // ERROR_EMPTY: no keystroke waiting
+constexpr size_t kMaxCaptured = 32;
 
 State& GetState() {
   static State state;
   return state;
+}
+
+bool Capturing() {
+  State& s = GetState();
+  std::lock_guard lock(s.mutex);
+  return s.capture;
 }
 
 Stats g_stats;
@@ -230,6 +242,27 @@ void AfterKeystrokePoll(PPCContext& ctx, u8* base, uint32_t user, uint32_t flags
                         uint32_t keystroke, uint32_t user_ptr) {
   g_stats.keystroke_polls++;
   g_stats.last_keystroke_ret = ctx.r3.u32;
+  if (Capturing()) {
+    // Our screen has the input: its presses (real, or virtual from scripts) go to the queue and
+    // the game hears nothing.
+    uint16_t vk = 0, key_flags = 0;
+    bool got = false;
+    if (ctx.r3.u32 == 0 && keystroke) {
+      vk = static_cast<uint16_t>(base[keystroke] << 8 | base[keystroke + 1]);
+      key_flags = static_cast<uint16_t>(base[keystroke + 4] << 8 | base[keystroke + 5]);
+      got = true;
+    } else if ((user == 0 || user == kUserAny) && (flags & kFlagGamepad)) {
+      got = PollKeystroke(vk, key_flags);
+    }
+    if (got && (key_flags & kKeystrokeKeyDown)) {
+      State& s = GetState();
+      std::lock_guard lock(s.mutex);
+      if (s.captured.size() < kMaxCaptured) s.captured.push_back(vk);
+    }
+    if (keystroke) std::memset(base + keystroke, 0, 8);
+    ctx.r3.u64 = kErrorEmpty;
+    return;
+  }
   if (ctx.r3.u32 == 0) {  // ERROR_SUCCESS: a real keystroke goes first
     g_stats.keystroke_real++;
     return;
@@ -273,6 +306,22 @@ void Hold(Lane lane, uint32_t buttons, bool down) {
       break;
     }
   }
+}
+
+void SetCapture(bool on) {
+  State& s = GetState();
+  std::lock_guard lock(s.mutex);
+  s.capture = on;
+  s.captured.clear();
+}
+
+bool TakeCapturedKey(uint16_t& vk) {
+  State& s = GetState();
+  std::lock_guard lock(s.mutex);
+  if (s.captured.empty()) return false;
+  vk = s.captured.front();
+  s.captured.pop_front();
+  return true;
 }
 
 void ReleaseAll() {
@@ -325,6 +374,10 @@ REX_HOOK_RAW(sub_82197710) {  // XInputGetState(user, pState)
   const uint32_t user = ctx.r3.u32, state = ctx.r4.u32;
   __imp__sub_82197710(ctx, base);
   if (user != 0) return;
+  if (fablepub::vpad::Capturing()) {  // our screen has the input: the game sees an idle pad
+    if (state && ctx.r3.u32 == 0) std::memset(base + state + 4, 0, 12);
+    return;
+  }
   fablepub::vpad::GetStats().pad_polls++;
   const uint32_t buttons = fablepub::vpad::PollPad();
   if (!state || !buttons) return;

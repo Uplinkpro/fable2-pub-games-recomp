@@ -6,6 +6,7 @@
 
 #include "pointer_input.h"
 
+#include "fable_ui.h"
 #include "point_and_click.h"
 #include "virtual_pad.h"
 
@@ -240,7 +241,8 @@ void Listener::OnInputEvent(rex::InputEvent& event) {
   // The runtime's own menus and dialogs hold the pad; leave the game alone while they are open.
   // Focus needs no check: a click on a background window focuses it first, and that click is
   // skipped (kFocusClickGuard).
-  const bool blocked = s.ui->IsExclusiveInputActive();
+  // A Fable screen of our own (fable_ui.h) takes the mouse through ImGui the same way.
+  const bool blocked = s.ui->IsExclusiveInputActive() || fable_ui::IsModalOpen();
   float x = 0.0f, y = 0.0f;
   switch (event.type) {
     case Type::kButtonDown:

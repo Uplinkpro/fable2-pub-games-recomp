@@ -73,6 +73,15 @@ void Hold(Lane lane, uint32_t buttons, bool down);
  * focus. Any thread. */
 void ReleaseAll();
 
+/**
+ * While on, the game sees an idle pad and no keystrokes, and the real key presses (pad and
+ * keyboard-as-pad) queue for a screen of our own that has the input (fable_ui.h). Any thread.
+ */
+void SetCapture(bool on);
+
+/** Takes the next captured key press (a VK_PAD_* code, repeats included), false when none. */
+bool TakeCapturedKey(uint16_t& vk);
+
 /** Returns the buttons a scripted name such as "A", "LB" or "UP" stands for, 0 when none. */
 uint32_t ButtonFromName(const char* name, size_t length);
 

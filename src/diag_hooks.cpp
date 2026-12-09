@@ -6,6 +6,8 @@
 
 #include "generated/default/fablepub_funcs.h"
 
+#include "fable_ui.h"
+#include "fablepub_app.h"
 #include "flash_movie.h"
 #include "pointer_input.h"
 #include "virtual_pad.h"
@@ -187,6 +189,8 @@ struct ScriptEvent {
   rex::MouseButton mouse = rex::MouseButton::kLeft;
   float x = 0.0f, y = 0.0f, wheel = 0.0f;
   std::string text;  // logged when the entry starts, empty for its later steps
+  std::string command;   // a screen to open (RunScreenCommand), empty for input
+  std::string argument;
 };
 
 struct InputScript {
@@ -234,6 +238,15 @@ bool ParseEntry(std::vector<ScriptEvent>& out, double at, std::string_view entry
     if (!arg.empty() && !ParsePoint(arg, x, y)) return false;
     pointer(at, ScriptAction::kDown, mouse, x, y);
     pointer(at + 0.08, ScriptAction::kUp, mouse, x, y);
+    return true;
+  }
+  if (verb == "overlay" || verb == "fableach" || verb == "prompt" || verb == "unlock") {
+    ScriptEvent e;
+    e.at = at;
+    e.command = std::string(verb);
+    e.argument = std::string(arg);
+    e.text = std::string(entry);
+    out.push_back(std::move(e));
     return true;
   }
   if (verb == "esc") {  // the Escape key
@@ -497,6 +510,20 @@ void FlashProbe(PPCContext& ctx, u8* base, const std::string& name) {
   }
 }
 
+// Opens one of the screens the runtime draws, to check its look: overlay@<name>, fableach, prompt,
+// unlock@<id> (unlocks for real: run with a scratch --app.user_root).
+void RunScreenCommand(const std::string& command, const std::string& argument) {
+  if (command == "overlay") {
+    fablepub::ShowRuntimeOverlay(argument);
+  } else if (command == "fableach") {
+    if (!fablepub::fable_ui::ShowAchievements()) REXLOG_WARN("[input] the Fable screens are not ready");
+  } else if (command == "prompt") {
+    fablepub::ShowTestPrompt("Title exited", "The title has exited.");
+  } else if (command == "unlock") {
+    fablepub::UnlockAchievementForTest(static_cast<unsigned>(std::strtoul(argument.c_str(), nullptr, 10)));
+  }
+}
+
 // Plays the entries that are due. Guest thread, once per frame.
 void RunInputScript(PPCContext& ctx, u8* base) {
   InputScript& s = g_input_script;
@@ -508,7 +535,9 @@ void RunInputScript(PPCContext& ctx, u8* base) {
   for (; s.next < s.events.size() && t >= s.events[s.next].at; ++s.next) {
     const ScriptEvent& e = s.events[s.next];
     if (!e.text.empty()) REXLOG_INFO("[input] t={:.1f}s {}", t, e.text);
-    if (e.dump) {
+    if (!e.command.empty()) {
+      RunScreenCommand(e.command, e.argument);
+    } else if (e.dump) {
       fablepub::xui::DumpTree(base);
     } else if (!e.probe.empty()) {
       FlashProbe(ctx, base, e.probe);

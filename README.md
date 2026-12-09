@@ -54,6 +54,7 @@ Everything from the original is here. On top of that:
 - **A proper exit.** The main menu's "Return to Arcade" is now **Exit Game**, and it closes the game cleanly.
 - **Your progress is kept.** Patrons, gold, debt, ratings and settings are saved between sessions.
 - **Controller or keyboard.** Any XInput controller works, and a keyboard mode is built in.
+- **Every screen in the game's style.** Message boxes, the achievements screen and unlock pop-ups, and the settings and console screens use the game's own parchment, menu buttons, ornaments and typeface, read from your copy, instead of plain debug windows.
 - **The game's own icon** for the program and its window.
 
 ## Install with RecompLauncher (recommended)

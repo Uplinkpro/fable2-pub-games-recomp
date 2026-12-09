@@ -17,7 +17,8 @@ rexglue_project(fablepub OUTPUT_DIR generated/default)
 
 # Host sources. src/main.cpp stays on the executable.
 set(FABLEPUB_HOST_SOURCES src/fablepub_hooks.cpp src/virtual_pad.cpp src/pointer_input.cpp
-    src/xui_tree.cpp src/point_and_click.cpp src/flash_movie.cpp src/flash_pointer.cpp)
+    src/xui_tree.cpp src/point_and_click.cpp src/flash_movie.cpp src/flash_pointer.cpp
+    src/fable_art.cpp src/fable_skin.cpp src/fable_achievements.cpp)
 
 # Logging wrappers around guest functions, for boot debugging (see PLAN.md, Phase 3).
 option(FABLEPUB_DIAG_HOOKS "Build the diagnostic guest-function hooks in src/diag_hooks.cpp" ON)
@@ -28,6 +29,9 @@ endif ()
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
 add_library(fablepub_common OBJECT ${FABLEPUB_HOST_SOURCES})
 rexglue_setup_host_library(fablepub_common)
+# stb_image (PNG decoding for the game's menu art, src/fable_art.cpp) from the SDK's sources.
+target_include_directories(fablepub_common PRIVATE
+                           "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rexglue-sdk/thirdparty/stb")
 
 if (WIN32)
   add_executable(fablepub WIN32 src/main.cpp)
