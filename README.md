@@ -46,16 +46,12 @@ Fable II Pub Games is the companion to *Fable II*: three gambling games from Alb
 
 Everything from the original is here. On top of that:
 
-- **Native PC performance.** A Windows x64 program that runs at a steady 60 fps and renders at 720p, 1440p or 4K, in a window or full screen.
+- **Native performance.** An x64 program that runs at a steady 60 fps and renders at 720p, 1440p or 4K, in a window or full screen.
 - **Mouse and touch everywhere.** Point at any menu item, card, bet spot or on-screen button prompt to highlight it, and click or tap to choose it. Every tutorial can be finished with the mouse alone, and the Escape key opens the pause menu in a game.
-- **The full game.** The game runs fully licensed, so "Unlock Full Game" is gone.
-- **Built for offline play.** Leaderboards needed Xbox LIVE and could only show an empty "not signed in" message, so they're removed from the main menu and the pause menu. Tournaments work offline.
-- **Achievements.** The game's 12 achievements unlock with their pop-ups and are saved on your PC.
-- **A proper exit.** The main menu's "Return to Arcade" is now **Exit Game**, and it closes the game cleanly.
+- **Achievements.** The game's 12 achievements unlock with their pop-ups and are saved on your PC and on RecompLauncher.
 - **Your progress is kept.** Patrons, gold, debt, ratings and settings are saved between sessions.
 - **Controller or keyboard.** Any XInput controller works, and a keyboard mode is built in.
-- **Every screen in the game's style.** Message boxes, the achievements screen and unlock pop-ups, and the settings and console screens use the game's own parchment, menu buttons, ornaments and typeface, read from your copy, instead of plain debug windows.
-- **The game's own icon** for the program and its window.
+- **Every new screen in the game's style.** Message boxes, the achievements screen and unlock pop-ups, and the settings and console screens use the game's own parchment, menu buttons, ornaments and typeface, read from your copy, instead of plain debug windows.
 
 ## Install with RecompLauncher (recommended)
 
