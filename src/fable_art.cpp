@@ -55,6 +55,7 @@ constexpr std::array<Source, static_cast<size_t>(Art::kCount)> kSources = {{
     {Art::kButtonB, "B_Overlay.png"},
     {Art::kButtonX, "X_overlay.png"},
     {Art::kButtonY, "Y_overlay.png"},
+    {Art::kArrow, "arrow.png"},
     {Art::kLocked, "game:\\media\\Locked.png"},
     {Art::kUnlocked, "game:\\media\\Unlocked.png"},
 }};

@@ -39,6 +39,13 @@ void Stop();
 enum class ScriptAction : uint8_t { kMove, kDown, kUp, kWheel, kEscape };
 void Inject(ScriptAction action, rex::MouseButton button, float x, float y, float wheel = 0.0f);
 
+/** True when the mouse or touch was used in the last 30 seconds. Any thread. */
+bool RecentlyUsed();
+
+/** Maps layout coordinates to window pixels, letterbox included. False before the window has a
+ * size. Any thread. */
+bool LayoutToWindow(float x, float y, float& window_x, float& window_y);
+
 /** Maps window pixels to layout coordinates. False before the window has a size. Any thread. */
 bool WindowToLayout(float window_x, float window_y, float& x, float& y);
 

@@ -17,7 +17,8 @@
 # layer: click@640x360 rclick mclick x1click x2click wheel@-1 drag@100x360>900x360.
 # -Mouse posts real mouse messages to the game window instead (tools\post-mouse.ps1, positions as
 # fractions of the window): '12:click@0.5x0.5,14:wheel@-1'.
-# -Capture takes full-frame screenshots at those seconds and builds a contact sheet
+# -Capture takes full-frame screenshots at those seconds (fractions allowed; -CaptureCrop x,y,w,h
+# saves just that part, quick enough for bursts) and builds a contact sheet
 # (under %LOCALAPPDATA%\fablepub-recomp\shots). Logs go to %LOCALAPPDATA%\fablepub-recomp\logs.
 param(
     [string]$Config = 'Debug',
@@ -26,7 +27,8 @@ param(
     [string]$Name = 'run',
     [string]$InputScript = '',
     [string]$Mouse = '',
-    [int[]]$Capture = @(),
+    [double[]]$Capture = @(),
+    [int[]]$CaptureCrop = @(),
     [string]$GameRoot = '',
     [switch]$FromShare,
     [string[]]$Extra = @()
@@ -85,7 +87,7 @@ if ($Mouse) {
 $shotDir = Join-Path $work 'shots'
 if ($Capture) {
     & (Join-Path $root 'tools\capture-window.ps1') -ProcessId $proc.Id -OutDir $shotDir -At $Capture `
-        -Prefix "$Name-$stamp" | Out-Null
+        -Prefix "$Name-$stamp" -Crop $CaptureCrop | Out-Null
 }
 $elapsed = ((Get-Date) - $proc.StartTime).TotalSeconds
 if (-not $proc.WaitForExit([int][Math]::Max(0, ($Seconds - $elapsed) * 1000))) {
@@ -101,7 +103,9 @@ if ($mouseJob) {
 $main = if ((Test-Path $log) -and (Get-Item $log).Length -gt 0) { $log } else { $out }
 "log: $main"
 if ($Capture) {
-    $files = $Capture | ForEach-Object { Join-Path $shotDir ('{0}-{1}-{2:000}s.png' -f $Name, $stamp, $_) } |
+    $files = $Capture | ForEach-Object {
+        $n = if ($_ -eq [Math]::Floor($_)) { '{0}-{1}-{2:000}s.png' -f $Name, $stamp, $_ } else { '{0}-{1}-{2:000.00}s.png' -f $Name, $stamp, $_ }
+        Join-Path $shotDir $n } |
         Where-Object { Test-Path $_ }
     if ($files) {
         & (Join-Path $root 'tools\contact-sheet.ps1') -Files $files -Columns 4 -Width 480 `

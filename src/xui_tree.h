@@ -104,6 +104,9 @@ uint32_t FocusHandle(const uint8_t* base, uint32_t user);
 /** The element's id, ASCII only. */
 std::string Id(const uint8_t* base, uint32_t data);
 
+/** A control's text, the label a button or prompt shows (localized), as UTF-8. "" when none. */
+std::string ControlText(const uint8_t* base, uint32_t handle);
+
 /** The short name of the most derived known class, for logs. */
 const char* ClassName(const uint8_t* base, uint32_t handle);
 

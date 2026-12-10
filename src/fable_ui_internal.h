@@ -43,6 +43,7 @@ enum class Art : int {
   kButtonB,
   kButtonX,
   kButtonY,
+  kArrow,          // arrow: the gold chevron of the game's menus (points down)
   kLocked,    // media\Locked.png: a closed brass padlock
   kUnlocked,  // media\Unlocked.png: an open one
   kCount,

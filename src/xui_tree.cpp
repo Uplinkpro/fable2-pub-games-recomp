@@ -18,6 +18,16 @@
 #include <string>
 #include <utility>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 namespace fablepub::xui {
 namespace {
 
@@ -30,6 +40,58 @@ constexpr int kMaxNodes = 600;
 
 uint16_t Load16(const uint8_t* base, uint32_t addr) {
   return static_cast<uint16_t>(base[addr] << 8 | base[addr + 1]);
+}
+
+// Diagnostics only: whether guest memory is committed, so a probe never faults on a stray value.
+bool Readable(const uint8_t* base, uint32_t addr, size_t len) {
+#ifdef _WIN32
+  MEMORY_BASIC_INFORMATION info;
+  if (!VirtualQuery(base + addr, &info, sizeof(info))) return false;
+  if (info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+  return base + addr + len <= static_cast<const uint8_t*>(info.BaseAddress) + info.RegionSize;
+#else
+  (void)base, (void)addr, (void)len;
+  return false;
+#endif
+}
+
+// A printable UTF-16 string at a guest address, or "" (diagnostics).
+std::string ProbeWide(const uint8_t* base, uint32_t addr) {
+  if (addr < 0x40000000 || !Readable(base, addr, 128)) return {};
+  std::string s;
+  for (uint32_t i = 0; i < 64; ++i) {
+    const uint16_t c = static_cast<uint16_t>(base[addr + 2 * i] << 8 | base[addr + 2 * i + 1]);
+    if (!c) break;
+    if (c < 0x20 || c > 0x7E) return {};
+    s.push_back(static_cast<char>(c));
+  }
+  return s.size() >= 2 ? s : std::string();
+}
+
+uint32_t Record(const uint8_t* base, uint32_t handle);
+
+// Logs the strings each class layer of an element points at, directly or through one more
+// pointer (diagnostics: where XUI keeps a control's text).
+void ProbeLayers(const uint8_t* base, uint32_t handle) {
+  uint32_t record = Record(base, handle);
+  for (int layer_index = 0; record && layer_index < kMaxLayers;
+       ++layer_index, record = Load32(base, record + 4)) {
+    const uint32_t layer = Record(base, Load32(base, record));
+    const uint32_t data = layer ? Load32(base, layer + 32) : 0;
+    if (!data || !Readable(base, data, 160)) continue;
+    for (uint32_t i = 0; i < 40; ++i) {
+      const uint32_t p = Load32(base, data + 4 * i);
+      std::string s = ProbeWide(base, p);
+      if (s.empty() && p >= 0x40000000 && Readable(base, p, 8)) {
+        s = ProbeWide(base, Load32(base, p));
+        if (!s.empty()) s = "*" + s;
+      }
+      if (!s.empty()) {
+        REXLOG_INFO("[xui]     layer {} class {:08X} +{}: '{}'", layer_index,
+                    Load32(base, record + 24), i * 4, s);
+      }
+    }
+  }
 }
 
 uint32_t Record(const uint8_t* base, uint32_t handle) {
@@ -61,6 +123,7 @@ void DumpNode(const uint8_t* base, uint32_t data, int depth, const Transform& pa
                 LoadFloat(base, data + 72), LoadFloat(base, data + 76), LoadFloat(base, data + 80),
                 LoadFloat(base, data + 84), LoadFloat(base, data + 100),
                 Load32(base, data + elem::kFlags), r.left, r.top, r.right, r.bottom);
+    ProbeLayers(base, handle);
     DumpNode(base, Load32(base, data + elem::kFirstChild), depth + 1, world, count);
   }
 }
@@ -149,6 +212,40 @@ std::string Id(const uint8_t* base, uint32_t data) {
   return id;
 }
 
+std::string ControlText(const uint8_t* base, uint32_t handle) {
+  // XuiControl's class data: +8 the visual's name, +28/+32 the navigation neighbours, +44 the text.
+  const uint32_t data = ClassData(base, handle, Class::kControl);
+  const uint32_t text = data ? Load32(base, data + 44) : 0;
+  if (!text || !Readable(base, text, 2)) return {};
+  std::string out;
+  for (uint32_t i = 0; i < 128 && Readable(base, text + 2 * i, 2); ++i) {
+    uint32_t c = Load16(base, text + 2 * i);
+    if (!c) break;
+    if (c >= 0xD800 && c < 0xDC00) {  // a surrogate pair
+      const uint32_t low = Load16(base, text + 2 * i + 2);
+      if (low < 0xDC00 || low >= 0xE000) break;
+      c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+      ++i;
+    }
+    if (c < 0x80) {
+      out.push_back(static_cast<char>(c));
+    } else if (c < 0x800) {
+      out.push_back(static_cast<char>(0xC0 | c >> 6));
+      out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    } else if (c < 0x10000) {
+      out.push_back(static_cast<char>(0xE0 | c >> 12));
+      out.push_back(static_cast<char>(0x80 | (c >> 6 & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xF0 | c >> 18));
+      out.push_back(static_cast<char>(0x80 | (c >> 12 & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (c >> 6 & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+    }
+  }
+  return out;
+}
+
 const char* ClassName(const uint8_t* base, uint32_t handle) {
   static constexpr std::pair<Class, const char*> kNames[] = {
       {Class::kNavButton, "NavButton"}, {Class::kBackButton, "BackButton"},
@@ -178,23 +275,6 @@ void DumpTree(const uint8_t* base) {
     return;
   }
   REXLOG_INFO("[xui] focused: {} '{}'", ClassName(base, focus), Id(base, data));
-  // The class layers of the focused element's scene: the game's own scene class is one of them.
-  for (uint32_t d = data; d; d = Load32(base, d + elem::kParent)) {
-    const uint32_t h = Handle(base, d);
-    if (!IsA(base, h, Class::kScene)) continue;
-    REXLOG_INFO("[xui] scene '{}' layers:", Id(base, d));
-    uint32_t record = Record(base, h);
-    for (int i = 0; record && i < kMaxLayers; ++i, record = Load32(base, record + 4)) {
-      const uint32_t layer = Record(base, Load32(base, record));
-      const uint32_t layer_data = layer ? Load32(base, layer + 32) : 0;
-      const uint32_t at92 = layer_data ? Load32(base, layer_data + 92) : 0;
-      const bool plausible = at92 >= 0x40000000 && at92 < 0x50000000;
-      REXLOG_INFO("[xui]   class {:08X} data {:08X} +92 {:08X} -> +20 {:08X}",
-                  Load32(base, record + 24), layer_data, at92,
-                  plausible ? Load32(base, at92 + 20) : 0);
-    }
-    break;
-  }
   for (int i = 0; i < 64; ++i) {
     const uint32_t parent = Load32(base, data + elem::kParent);
     if (!parent) break;

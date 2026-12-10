@@ -20,6 +20,9 @@
 #include "fable_ui.h"
 #include "fable_ui_internal.h"
 
+#include "flash_pointer.h"
+#include "point_and_click.h"
+#include "pointer_input.h"
 #include "virtual_pad.h"
 
 #include <rex/hid/input_system.h>
@@ -629,6 +632,9 @@ void SkinWindow(ImGuiWindow& window, ImTextureRef atlas, ImU32 text_rgb, ImU32 d
   Splice(dl, over, false);
 }
 
+void DrawBetButtons(ImGuiContext& g);
+void DrawLitPrompt(ImGuiContext& g);
+
 void OnRenderPre(ImGuiContext* context, ImGuiContextHook*) {
   if (!g_ready.load(std::memory_order_relaxed)) return;
   ImGuiContext& g = *context;
@@ -667,6 +673,155 @@ void OnRenderPre(ImGuiContext* context, ImGuiContextHook*) {
     }
     if (window->Hidden) continue;
     SkinWindow(*window, atlas, text, disabled, screen);
+  }
+  DrawBetButtons(g);
+  DrawLitPrompt(g);
+}
+
+// Layout positions (1280x720, letterboxed in the window) in ImGui's own units.
+struct LayoutMap {
+  float per_pixel = 0.0f;  // ImGui units per window pixel
+  explicit LayoutMap(ImGuiContext& g) {
+    const rex::PointerState pointer = g_input ? g_input->GetPointer() : rex::PointerState{};
+    if (pointer.window_width && g.IO.DisplaySize.x > 0.0f) {
+      per_pixel = g.IO.DisplaySize.x / static_cast<float>(pointer.window_width);
+    }
+  }
+  explicit operator bool() const { return per_pixel > 0.0f; }
+  ImVec2 operator()(float x, float y) const {
+    float wx = 0.0f, wy = 0.0f;
+    pointer::LayoutToWindow(x, y, wx, wy);
+    return ImVec2(wx * per_pixel, wy * per_pixel);
+  }
+  // ImGui units per layout pixel.
+  float Scale() const { return (*this)(1.0f, 0.0f).x - (*this)(0.0f, 0.0f).x; }
+};
+
+// A prompt of the game's own lit over its dimmed self (point_and_click.h, LitPrompt): its button
+// picture where XUI draws it, at its own size, and its label in the prompts' gold, at their size
+// and on their baseline, so the dimmed copy under it disappears.
+void DrawLitPrompt(ImGuiContext& g) {
+  static float alpha = 0.0f;
+  static pnc::LitPrompt last;
+  const pnc::LitPrompt now = pnc::GetLitPrompt();
+  if (now.shown) last = now;
+  alpha += ((now.shown ? 1.0f : 0.0f) - alpha) * std::min(1.0f, g.IO.DeltaTime * 14.0f);
+  if (alpha < 0.02f || !last.shown) return;
+  const LayoutMap map(g);
+  if (!map) return;
+  const float k = map.Scale();
+  ImDrawList& dl = *ImGui::GetForegroundDrawList();
+
+  Art art = Art::kButtonB;
+  switch (last.button) {
+    case vpad::kA: art = Art::kButtonA; break;
+    case vpad::kX: art = Art::kButtonX; break;
+    case vpad::kY: art = Art::kButtonY; break;
+    default: break;
+  }
+  if (const Image& icon = GetArt(art)) {
+    const ImVec2 a = map(last.icon[0], last.icon[1]);
+    const ImVec2 size(icon.width * last.icon_scale * k, icon.height * last.icon_scale * k);
+    dl.AddImage(icon.texture->GetTexRef(), a, a + size, ImVec2(0, 0), ImVec2(1, 1),
+                Fade(IM_COL32_WHITE, alpha));
+  }
+  // The prompts' text: the game font at 32 scene units (measured off the footer prompts). ImGui
+  // sizes a font by its ascent to descent (2455 of Maiandra GD's 2048 units to the em), XUI by the
+  // em; both put the baseline an ascent below the top.
+  constexpr float kPromptEm = 32.0f;
+  constexpr float kEmToImGui = 2455.0f / 2048.0f;
+  ImFont* font = GameFont() ? GameFont() : ImGui::GetFont();
+  const float size = kPromptEm * last.text_scale * k * kEmToImGui;
+  const ImU32 colour = last.hot ? IM_COL32(240, 220, 130, 255) : IM_COL32(210, 186, 84, 255);
+  dl.AddText(font, size, map(last.text[0], last.text[1]), Fade(colour, alpha),
+             last.label.c_str(), last.label.c_str() + last.label.size());
+}
+
+// The bet buttons beside a game's bet panel (flash_pointer.h, BetButtons): a slim board made
+// like the panel's own, dark wood with a gold rim, holding the game's own amber chevron up and
+// down. It fades in while the pointer is in use and the game takes bets.
+void DrawBetButtons(ImGuiContext& g) {
+  static float alpha = 0.0f;
+  static float glow[3] = {};  // [1] up, [2] down: the hover glow, eased in and out
+  static flash_pointer::BetButtons last;
+  const flash_pointer::BetButtons now = flash_pointer::GetBetButtons();
+  if (now.shown) last = now;
+  const float ease = std::min(1.0f, g.IO.DeltaTime * 12.0f);
+  alpha += ((now.shown ? 1.0f : 0.0f) - alpha) * ease;
+  for (int which = 1; which <= 2; ++which) {
+    glow[which] += ((now.shown && now.hot == which ? 1.0f : 0.0f) - glow[which]) * ease;
+  }
+  if (alpha < 0.02f || !last.shown) return;
+
+  const LayoutMap map(g);
+  if (!map) return;
+  float tab[4], up[4], down[4];
+  flash_pointer::BetButtonRects(last, tab, up, down);
+  const ImVec2 a = map(tab[0], tab[1]), b = map(tab[2], tab[3]);
+  const float w = b.x - a.x;
+  const float unit = w / 28.0f;  // strokes keep their weight against the board at any size
+  const float radius = 5.0f * unit;
+  ImDrawList& dl = *ImGui::GetForegroundDrawList();
+
+  // The board, built as the panels' own: a soft drop shadow, dark wood darkening downwards, a
+  // gold rim with a dark keyline inside it and a glint along the top edge.
+  dl.AddRectFilled(a + ImVec2(1.0f, 2.0f) * unit, b + ImVec2(2.0f, 3.0f) * unit,
+                   Fade(IM_COL32(0, 0, 0, 70), alpha), radius + unit);
+  dl.AddRectFilled(a + ImVec2(1.0f, 1.5f) * unit, b + ImVec2(1.0f, 1.5f) * unit,
+                   Fade(IM_COL32(0, 0, 0, 110), alpha), radius);
+  const int first_vertex = dl.VtxBuffer.Size;
+  dl.AddRectFilled(a, b, Fade(IM_COL32(255, 255, 255, 236), alpha), radius);
+  ImGui::ShadeVertsLinearColorGradientKeepAlpha(&dl, first_vertex, dl.VtxBuffer.Size, a,
+                                                ImVec2(a.x, b.y), IM_COL32(50, 33, 18, 255),
+                                                IM_COL32(17, 11, 6, 255));
+  const float rim = 1.5f * unit;
+  dl.AddRect(a, b, Fade(IM_COL32(201, 156, 66, 255), alpha), radius, 0, rim);
+  dl.AddRect(a + ImVec2(rim, rim), b - ImVec2(rim, rim), Fade(IM_COL32(58, 37, 15, 255), alpha),
+             std::max(0.0f, radius - rim), 0, 0.9f * unit);
+  dl.AddLine(ImVec2(a.x + radius, a.y + 0.6f * unit), ImVec2(b.x - radius, a.y + 0.6f * unit),
+             Fade(IM_COL32(255, 230, 160, 170), alpha), 0.7f * unit);
+
+  // Between the two: a short gold rule that fades out towards the rim.
+  const float mid = (a.y + b.y) * 0.5f;
+  const float rule = (w - 2.0f * rim) * 0.5f - 3.0f * unit;
+  const float cx = (a.x + b.x) * 0.5f;
+  const ImU32 rule_on = Fade(IM_COL32(201, 156, 66, 200), alpha);
+  const ImU32 rule_off = Fade(IM_COL32(201, 156, 66, 0), alpha);
+  dl.AddRectFilledMultiColor(ImVec2(cx - rule, mid - 0.5f * unit), ImVec2(cx, mid + 0.5f * unit),
+                             rule_off, rule_on, rule_on, rule_off);
+  dl.AddRectFilledMultiColor(ImVec2(cx, mid - 0.5f * unit), ImVec2(cx + rule, mid + 0.5f * unit),
+                             rule_on, rule_off, rule_off, rule_on);
+
+  const Image& arrow = GetArt(Art::kArrow);
+  for (int which = 1; which <= 2; ++which) {
+    const float* r = which == 1 ? up : down;
+    const ImVec2 ra = map(r[0], r[1]), rb = map(r[2], r[3]);
+    const ImVec2 c = (ra + rb) * 0.5f;
+    const bool pressed = last.pressed == which && now.shown;
+    // Lamplight behind the chevron under the pointer: rings fading outwards.
+    if (glow[which] > 0.01f) {
+      for (int ring = 3; ring >= 1; --ring) {
+        dl.AddCircleFilled(c, w * (0.16f + 0.1f * ring),
+                           Fade(IM_COL32(255, 186, 84, 34), alpha * glow[which]), 24);
+      }
+    }
+    // arrow.png's triangle fills about two thirds of the picture.
+    const float size = w * (pressed ? 0.68f : 0.78f);
+    const ImVec2 half(size * 0.5f, size * 0.5f * (45.0f / 52.0f));
+    const ImU32 tint = Fade(glow[which] > 0.5f || pressed ? IM_COL32(255, 248, 222, 255)
+                                                          : IM_COL32(236, 208, 150, 255),
+                            alpha);
+    if (arrow) {
+      // The art points down; the up chevron is the same picture flipped.
+      const ImVec2 uv0 = which == 1 ? ImVec2(0, 1) : ImVec2(0, 0);
+      const ImVec2 uv1 = which == 1 ? ImVec2(1, 0) : ImVec2(1, 1);
+      dl.AddImage(arrow.texture->GetTexRef(), c - half, c + half, uv0, uv1, tint);
+    } else {
+      const float s = which == 1 ? -1.0f : 1.0f;
+      dl.AddTriangleFilled(ImVec2(c.x - half.x, c.y - s * half.y),
+                           ImVec2(c.x + half.x, c.y - s * half.y), ImVec2(c.x, c.y + s * half.y),
+                           tint);
+    }
   }
 }
 

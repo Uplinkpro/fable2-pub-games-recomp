@@ -5,6 +5,7 @@
 #include "generated/default/fablepub_funcs.h"
 
 #include "flash_movie.h"
+#include "pointer_input.h"
 #include "virtual_pad.h"
 
 #include <rex/logging/log_category.h>
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <deque>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -132,68 +134,30 @@ int CardAt(PPCContext& ctx, uint8_t* base, uint32_t movie, const CardMenu& m, do
   return hit;
 }
 
-// CardMenu's own Left/Right/Up/Down rules, to plan a path of D-pad steps.
-enum Dir { kLeft, kRight, kUp, kDown };
-constexpr std::array<const char*, 4> kDirCalls = {"_root.cardMenu.Left", "_root.cardMenu.Right",
-                                                  "_root.cardMenu.Up", "_root.cardMenu.Down"};
-
-int Step(const CardMenu& m, int sel, Dir dir) {
-  const int r = m.per_row, n = m.selections;
-  switch (dir) {
-    case kLeft: {
-      if (r <= 1) return sel;
-      int v = sel / r * r + (sel - 1 + r) % r;
-      for (int guard = 0; v >= n && guard < r; ++guard) v = v / r * r + (v - 1 + r) % r;
-      return v;
-    }
-    case kRight: {
-      if (r <= 1) return sel;
-      int v = sel / r * r + (sel + 1) % r;
-      if (v >= n) v = v / r * r;
-      return v;
-    }
-    case kUp: {
-      if (m.per_column <= 1) return sel;
-      int v = sel - r;
-      if (v < 0) v = r * m.per_column + v;
-      for (int guard = 0; v >= n && guard < m.per_column; ++guard) v -= r;
-      return v;
-    }
-    case kDown: {
-      if (m.per_column <= 1) return sel;
-      int v = sel + r;
-      if (v >= n) v %= r;
-      return v;
-    }
-  }
-  return sel;
-}
-
-std::vector<Dir> PathTo(const CardMenu& m, int from, int to) {
-  std::vector<int> previous(m.selections, -1);
-  std::vector<Dir> how(m.selections, kLeft);
-  std::deque<int> queue{from};
-  previous[from] = from;
-  while (!queue.empty() && previous[to] < 0) {
-    const int at = queue.front();
-    queue.pop_front();
-    for (Dir d : {kRight, kLeft, kDown, kUp}) {
-      const int next = Step(m, at, d);
-      if (next < 0 || next >= m.selections || previous[next] >= 0) continue;
-      previous[next] = at;
-      how[next] = d;
-      queue.push_back(next);
-    }
-  }
-  std::vector<Dir> path;
-  if (previous[to] < 0) return path;
-  for (int at = to; at != from; at = previous[at]) path.insert(path.begin(), how[at]);
-  return path;
-}
-
+// Selects a card the way the menu's own Left/Right/Up/Down do once they have picked the next
+// card (CardMenu.Right: DeselectCard, LastSelectedCard, selectedCard, SelectCard), straight to the
+// target: one card turns away and one comes forward, whatever the layout. The Change Character
+// screen lays its cards out by column and steps by column, so walking there with D-pad steps
+// planned for rows set off a string of cards.
 void MoveSelection(PPCContext& ctx, uint8_t* base, uint32_t movie, const CardMenu& m, int target) {
-  if (target == m.selected || m.selected < 0 || m.selected >= m.selections) return;
-  for (Dir d : PathTo(m, m.selected, target)) flash::Invoke(ctx, base, movie, kDirCalls[d]);
+  if (target == m.selected || m.selected < 0 || m.selected >= m.selections || target < 0 ||
+      target >= m.selections || m.frozen) {
+    return;
+  }
+  if (Bool(ctx, base, movie, "_root.cardMenu.AttemptingToMerge")) return;  // Character.Left & co
+  // The menu refuses to move while the card it just left is still turning.
+  const int last = Number(ctx, base, movie, "_root.cardMenu.LastSelectedCard", -1);
+  if (last >= 0 && last != m.selected) {
+    const std::string data = "_root.CardData" + std::to_string(m.first_movie + last);
+    Value front;
+    const bool turned = flash::GetVariable(ctx, base, movie, (data + ".Front").c_str(), front) &&
+                        front.type == flash::kBoolean && !front.boolean;
+    if (turned || Bool(ctx, base, movie, data + ".Flipping")) return;
+  }
+  flash::Invoke(ctx, base, movie, "_root.cardMenu.DeselectCard", {Arg::Number(m.selected)});
+  flash::SetVariable(ctx, base, movie, "_root.cardMenu.LastSelectedCard", Arg::Number(m.selected));
+  flash::SetVariable(ctx, base, movie, "_root.cardMenu.selectedCard", Arg::Number(target));
+  flash::Invoke(ctx, base, movie, "_root.cardMenu.SelectCard", {Arg::Number(target)});
 }
 
 // --- The games ---------------------------------------------------------------------------------
@@ -333,7 +297,7 @@ void ReleaseLatch(const char* why) {
 }
 
 // Presses a clicked prompt's button: a tap, or for a trigger a hold until the next click.
-void PressPrompt(uint32_t movie, uint32_t button) {
+void HoldOrTap(uint32_t movie, uint32_t button) {
   if (button & (vpad::kLeftTrigger | vpad::kRightTrigger)) {
     vpad::Hold(vpad::Lane::kPointerLatch, button, true);
     g_latch = {movie, button};
@@ -347,11 +311,15 @@ void PressPrompt(uint32_t movie, uint32_t button) {
 // row, and prompts button1..3. The current row only changes through the D-pad (the menu redraws
 // its highlight when its own navigation moves), so hover steps there with real D-pad presses.
 
+// By instance name: OverlayManager attaches the yes/no alerts (library symbols overlay_alert1 and
+// overlay_alert2) as overlay_quitgame ("Are you certain?"), overlay_needchips and overlay_star.
+// The alerts come first: they open over the menus that asked.
 constexpr const char* kOverlayNames[] = {
-    "overlay_banksub",    "overlay_bank",       "overlay_cashout",      "overlay_shim_settings",
-    "overlay_shim_merge", "overlay_shim_pause", "overlay_shim",         "overlay_help",
-    "overlay_quicktips",  "overlay_starrating", "overlay_tournamentwin", "overlay_alert1",
-    "overlay_alert2",     "overlay_controller", "overlay_tutorial",      "overlay_tutorial2"};
+    "overlay_quitgame",      "overlay_needchips",  "overlay_star",       "overlay_cashout",
+    "overlay_banksub",       "overlay_bank",       "overlay_shim_settings", "overlay_shim_merge",
+    "overlay_shim_pause",    "overlay_shim",       "overlay_help",       "overlay_quicktips",
+    "overlay_controller",    "overlay_tournamentwin", "overlay_standings", "overlay_tutorial",
+    "overlay_tutorial2"};
 constexpr int kMaxRows = 10;
 constexpr auto kRowStepTime = 140ms;  // one D-pad press and release, as the menus read them
 
@@ -369,6 +337,13 @@ std::string ActiveOverlay(PPCContext& ctx, uint8_t* base, uint32_t movie) {
 
 int OverlayRowAt(PPCContext& ctx, uint8_t* base, uint32_t movie, const std::string& overlay,
                  double x, double y) {
+  // Only a menu has rows to pick: its highlights select<N>. The dialogs (the bank's amounts, the
+  // cash-out summary) name their lines of text line<N> too, and those are not to be pressed.
+  Value highlight;
+  if (!flash::GetVariable(ctx, base, movie, (overlay + ".select0._visible").c_str(), highlight) ||
+      highlight.type == flash::kUndefined) {
+    return -1;
+  }
   for (int n = 0; n < kMaxRows; ++n) {
     const std::string line = overlay + ".line" + std::to_string(n);
     Value visible;
@@ -526,12 +501,342 @@ struct PendingActivate {
 };
 PendingActivate g_pending;  // guest thread only
 
+// --- Bet buttons ----------------------------------------------------------------------------------
+// Fortune's Tower and Spinnerbox change the table bet with the stick or D-pad, Keystone the bet on
+// the chosen spot with A and B: nothing there to click. The bet buttons are a slim tab of two
+// chevrons on the side of the game's own bet panel (fable_ui draws them in the game's art).
+
+// Each game's bet panel and its plate, the gold-framed board, in the panel clip's own
+// coordinates (read from the SWFs). The clip's bounding box is no use here: the plate's drop
+// shadow and the sparkles that play over its frame reach well past the board.
+struct BetPanel {
+  Game game;
+  const char* clip;
+  double x0, y0, x1, y1;
+};
+constexpr BetPanel kBetPanels[] = {
+    {Game::kFortunesTower, "_root.BetInfo", -142.0, -72.0, 143.5, 67.0},
+    {Game::kSpinnerbox, "_root.betStats", 37.5, 15.0, 277.0, 133.0},
+    {Game::kKeystone, "_root.spaceStats", -209.0, -79.0, 152.0, 84.0},
+};
+
+struct StageBox {
+  double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+// Where a panel's plate is on the stage, from the clip's live position and scale.
+bool PlateBox(PPCContext& ctx, uint8_t* base, uint32_t movie, const BetPanel& panel,
+              StageBox& out) {
+  double x, y, parent_scale;
+  if (!StagePos(ctx, base, movie, panel.clip, x, y, parent_scale)) return false;
+  const std::string clip = panel.clip;
+  const double sx = parent_scale * Real(ctx, base, movie, clip + "._xscale", 100.0) / 100.0;
+  const double sy = parent_scale * Real(ctx, base, movie, clip + "._yscale", 100.0) / 100.0;
+  out = {x + panel.x0 * sx, y + panel.y0 * sy, x + panel.x1 * sx, y + panel.y1 * sy};
+  return out.x1 > out.x0 && out.y1 > out.y0;
+}
+
+std::mutex g_bet_mutex;
+BetButtons g_bet;                // published for fable_ui; guarded by g_bet_mutex
+Game g_bet_game = Game::kNone;   // guest thread only
+Clock::time_point g_bet_updated;  // guest thread only
+Clock::time_point g_bet_pressed_at;
+
+// Spinnerbox shows "Adjust Bet" (the stick's legend) while its bet can change.
+bool AdjustBetShown(PPCContext& ctx, uint8_t* base, uint32_t movie) {
+  for (int n = 1; n <= 6; ++n) {
+    const std::string clip = "_root.button" + std::to_string(n);
+    if (Shown(ctx, base, movie, clip) &&
+        IconButton(ctx, base, movie, clip + ".button", "legend") == vpad::kDpadUp) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether the bet buttons show, and beside which panel. A few times a second, while the pointer
+// is in use: controller players never see them.
+void UpdateBetButtons(PPCContext& ctx, uint8_t* base) {
+  const auto now = Clock::now();
+  if (now - g_bet_updated < 100ms) return;
+  g_bet_updated = now;
+  BetButtons next;
+  Game game = Game::kNone;
+  const uint32_t movie = pointer::RecentlyUsed() ? flash::NewestInteractiveMovie() : 0;
+  if (movie) game = GameOf(ctx, base, movie);
+  if (game != Game::kNone) {
+    const std::string overlay = ActiveOverlay(ctx, base, movie);
+    bool takes_bets = false;
+    if (overlay.empty() || IsHint(overlay)) {
+      switch (game) {
+        case Game::kFortunesTower:
+          // The stick's "Change Bet" legend shows while the bet can change (tables whose limit
+          // is above the minimum); the tutorial's own step for it shows the legend in its panel.
+          takes_bets = Shown(ctx, base, movie, "_root.LSbutton") ||
+                       Bool(ctx, base, movie, "pubGame.TutorialPauseUntilLS");
+          break;
+        case Game::kSpinnerbox:
+          takes_bets = AdjustBetShown(ctx, base, movie);
+          break;
+        case Game::kKeystone:
+          takes_bets = KeystoneCursor(ctx, base, movie) >= 0;
+          break;
+        default:
+          break;
+      }
+    }
+    const BetPanel* panel = nullptr;
+    for (const BetPanel& p : kBetPanels) {
+      if (p.game == game) panel = &p;
+    }
+    StageBox box;
+    if (takes_bets && panel && Shown(ctx, base, movie, panel->clip) &&
+        PlateBox(ctx, base, movie, *panel, box)) {
+      next.shown = true;
+      next.panel_x0 = static_cast<float>(box.x0 * kViewScale + kViewX);
+      next.panel_y0 = static_cast<float>(box.y0 * kViewScale + kViewY);
+      next.panel_x1 = static_cast<float>(box.x1 * kViewScale + kViewX);
+      next.panel_y1 = static_cast<float>(box.y1 * kViewScale + kViewY);
+      next.on_left = next.panel_x1 + 44.0f > 1270.0f;
+    }
+  }
+  std::lock_guard lock(g_bet_mutex);
+  if (next.shown != g_bet.shown) {
+    float tab[4] = {}, up[4] = {}, down[4] = {};
+    if (next.shown) BetButtonRects(next, tab, up, down);
+    REXLOG_INFO("[pointer] bet buttons {} (up {:.0f}x{:.0f}, down {:.0f}x{:.0f})",
+                next.shown ? "shown" : "hidden", (up[0] + up[2]) * 0.5f, (up[1] + up[3]) * 0.5f,
+                (down[0] + down[2]) * 0.5f, (down[1] + down[3]) * 0.5f);
+  }
+  next.hot = next.shown ? g_bet.hot : 0;
+  next.pressed = now - g_bet_pressed_at < 160ms ? g_bet.pressed : 0;
+  g_bet = next;
+  g_bet_game = game;
+}
+
+// 1 (up) or 2 (down) under a layout position, 0 when none.
+int BetButtonAt(float x, float y) {
+  std::lock_guard lock(g_bet_mutex);
+  if (!g_bet.shown) return 0;
+  float tab[4], up[4], down[4];
+  BetButtonRects(g_bet, tab, up, down);
+  auto in = [&](const float r[4]) { return x >= r[0] && x < r[2] && y >= r[1] && y < r[3]; };
+  return in(up) ? 1 : in(down) ? 2 : 0;
+}
+
+void PressBetButton(int which) {
+  // Keystone: A and B raise and lower the bet on the chosen spot; the others step the table bet
+  // as the stick does.
+  const bool keystone = g_bet_game == Game::kKeystone;
+  const uint32_t button = which == 1 ? (keystone ? vpad::kA : vpad::kDpadUp)
+                                     : (keystone ? vpad::kB : vpad::kDpadDown);
+  vpad::Tap(vpad::Lane::kPointerPrimary, button);
+  std::lock_guard lock(g_bet_mutex);
+  g_bet.pressed = which;
+  g_bet_pressed_at = Clock::now();
+}
+
+// --- Sliders ------------------------------------------------------------------------------------
+// Pay Debt's amount (TransferScreen.swf), the tables' bank (borrow and repay) and their settings
+// (sound and music volume): a thumb that runs from an end marker thumb0 to thumb1, its value kept
+// by the script, which moves the thumb and the numbers from it every frame. The stick changes the
+// value a step at a time; a press on the bar sets it there and drags it.
+
+// Pay Debt: one dialog, _root.overlay_banksub, with the prompts button1 (A, Confirm) and button2
+// (B, Cancel). The scene hands A and B to TransferScreen.AButton and BButton.
+constexpr const char* kTransfer = "_root.overlay_banksub";
+
+bool IsTransferScreen(const std::string& path) {
+  return path.find("TransferScreen") != std::string::npos;
+}
+
+struct Slider {
+  std::string thumb0, thumb1;  // where the thumb's left edge sits at nothing and at all
+  std::string value;           // the script's variable
+  std::string max;             // its limit, or "" for max_value
+  double max_value = 0.0;
+  double step = 1.0;
+  std::string overlay;  // a settings slider: its overlay, whose current row it must be
+  int row = -1;
+};
+
+std::vector<Slider> SlidersOnScreen(PPCContext& ctx, uint8_t* base, uint32_t movie,
+                                    const std::string& path) {
+  std::vector<Slider> out;
+  if (IsTransferScreen(path)) {
+    const std::string clip = kTransfer;
+    if (Shown(ctx, base, movie, clip)) {
+      out.push_back({clip + ".thumb0", clip + ".thumb1", "_root.cardMenu.bankSliderDelta",
+                     "_root.cardMenu.bankSliderMax"});
+    }
+    return out;
+  }
+  if (GameOf(ctx, base, movie) == Game::kNone) return out;
+  // OverlayManager keeps both on itself (pubGame.overlayManager) and draws them in its overlays.
+  const std::string overlay = ActiveOverlay(ctx, base, movie);
+  if (overlay == "_root.overlays.overlay_banksub") {
+    out.push_back({overlay + ".thumb0", overlay + ".thumb1",
+                   "pubGame.overlayManager.bankSliderDelta", "pubGame.overlayManager.bankSliderMax"});
+  } else if (overlay == "_root.overlays.overlay_shim_settings") {
+    // Volumes 0 to 10 in halves; the stick changes the chosen row's, shimSliderDelta.
+    for (const auto& [name, row] : {std::pair{"Sound", 0}, std::pair{"Music", 1}}) {
+      out.push_back({overlay + ".thumb0" + name, overlay + ".thumb1" + name,
+                     "pubGame.overlayManager.shimSliderDelta", "", 10.0, 0.5, overlay, row});
+    }
+  }
+  return out;
+}
+
+// A slider's bar on the stage: from the thumb's place at nothing to its far edge at all, and a
+// band about the bar tall enough to press on.
+bool SliderTrack(PPCContext& ctx, uint8_t* base, uint32_t movie, const Slider& slider,
+                 StageBox& track, double& thumb_width) {
+  double x0, y0, x1, y1, s0, s1;
+  if (!StagePos(ctx, base, movie, slider.thumb0, x0, y0, s0) ||
+      !StagePos(ctx, base, movie, slider.thumb1, x1, y1, s1) || x1 <= x0) {
+    return false;
+  }
+  // The thumb's box: the markers are copies of it, hidden.
+  thumb_width = s0 * Real(ctx, base, movie, slider.thumb0 + "._width", 13.0);
+  const double height = s0 * Real(ctx, base, movie, slider.thumb0 + "._height", 35.0);
+  track = {x0, y0 - 0.5 * height, x1 + thumb_width, y0 + 1.5 * height};
+  return true;
+}
+
+std::mutex g_slider_mutex;
+std::vector<std::array<float, 4>> g_slider_tracks;  // layout coordinates; guarded
+Clock::time_point g_slider_updated;                 // guest thread only
+
+void UpdateSlider(PPCContext& ctx, uint8_t* base) {
+  const auto now = Clock::now();
+  if (now - g_slider_updated < 100ms) return;
+  g_slider_updated = now;
+  std::vector<std::array<float, 4>> tracks;
+  std::string path;
+  if (const uint32_t movie = flash::NewestInteractiveMovie(&path)) {
+    for (const Slider& slider : SlidersOnScreen(ctx, base, movie, path)) {
+      StageBox track;
+      double thumb_width;
+      if (!SliderTrack(ctx, base, movie, slider, track, thumb_width)) continue;
+      tracks.push_back({static_cast<float>(track.x0 * kViewScale + kViewX),
+                        static_cast<float>(track.y0 * kViewScale + kViewY),
+                        static_cast<float>(track.x1 * kViewScale + kViewX),
+                        static_cast<float>(track.y1 * kViewScale + kViewY)});
+    }
+  }
+  std::lock_guard lock(g_slider_mutex);
+  g_slider_tracks = std::move(tracks);
+}
+
+// A click on the Pay Debt dialog: its prompts, or the slider (a press there is normally a slide).
+ClickResult TransferClick(PPCContext& ctx, uint8_t* base, uint32_t movie, double x, double y) {
+  const std::string clip = kTransfer;
+  if (const uint32_t button =
+          PromptInRow(ctx, base, movie, {clip + ".button1", clip + ".button2"}, "transfer", x, y)) {
+    vpad::Tap(vpad::Lane::kPointerPrimary, button);
+    REXLOG_INFO("[pointer] click Pay Debt prompt {:05X}", button);
+    return ClickResult::kHandled;
+  }
+  REXLOG_INFO("[pointer] click Pay Debt at ({:.0f}, {:.0f}): nothing there", x, y);
+  return ClickResult::kMissed;
+}
+
 }  // namespace
+
+bool SliderAt(float x, float y) {
+  std::lock_guard lock(g_slider_mutex);
+  return std::any_of(g_slider_tracks.begin(), g_slider_tracks.end(), [&](const auto& t) {
+    return x >= t[0] - 8.0f && x < t[2] + 8.0f && y >= t[1] && y < t[3];
+  });
+}
+
+bool WheelSlides() {
+  std::lock_guard lock(g_slider_mutex);
+  return !g_slider_tracks.empty();
+}
+
+void Slide(PPCContext& ctx, uint8_t* base, float x, float y) {
+  std::string path;
+  const uint32_t movie = flash::NewestInteractiveMovie(&path);
+  if (!movie) return;
+  double stage_x, stage_y;
+  ToStage(x, y, stage_x, stage_y);
+  // The slider pressed: the one whose bar is nearest, up or down (a drag may stray off it).
+  const Slider* best = nullptr;
+  StageBox best_track;
+  double best_thumb = 0.0, best_distance = 0.0;
+  const std::vector<Slider> sliders = SlidersOnScreen(ctx, base, movie, path);
+  for (const Slider& slider : sliders) {
+    StageBox track;
+    double thumb_width;
+    if (!SliderTrack(ctx, base, movie, slider, track, thumb_width)) continue;
+    const double distance = std::abs((track.y0 + track.y1) * 0.5 - stage_y);
+    if (!best || distance < best_distance) {
+      best = &slider;
+      best_track = track;
+      best_thumb = thumb_width;
+      best_distance = distance;
+    }
+  }
+  if (!best) return;
+  // A settings row takes the stick only while it is the chosen one: move there first.
+  if (best->row >= 0) {
+    const int current = OverlayCurrentRow(ctx, base, movie, best->overlay);
+    if (current != best->row) {
+      StepRows(current, best->row);
+      return;
+    }
+  }
+  // The thumb's middle follows the pointer.
+  const double span = best_track.x1 - best_thumb - best_track.x0;
+  const double along = std::clamp((stage_x - best_thumb * 0.5 - best_track.x0) / span, 0.0, 1.0);
+  const double max =
+      best->max.empty() ? best->max_value : Real(ctx, base, movie, best->max, 0.0);
+  const double value = std::round(along * max / best->step) * best->step;
+  if (value == Real(ctx, base, movie, best->value, -1.0)) return;
+  flash::SetVariable(ctx, base, movie, best->value.c_str(), Arg::Number(value));
+  REXLOG_INFO("[pointer] slider {} to {} of {}", best->value, value, max);
+}
+
+bool StatsCardOpen(PPCContext& ctx, uint8_t* base) {
+  std::string path;
+  const uint32_t movie = flash::NewestInteractiveMovie(&path);
+  if (!movie || path.find("Character") == std::string::npos) return false;
+  // Character.TriggerActivate: triggerToggle flips the chosen card over; on the show and bank
+  // screens (SCREEN_SHOW 1, SCREEN_BANK 3) it comes up big over the dimmed menu.
+  if (!Bool(ctx, base, movie, "_root.cardMenu.triggerToggle")) return false;
+  const int screen = Number(ctx, base, movie, "_root.cardMenu.CurrentScreen", -1);
+  return screen == 1 || screen == 3;
+}
+
+BetButtons GetBetButtons() {
+  std::lock_guard lock(g_bet_mutex);
+  return g_bet;
+}
+
+void BetButtonRects(const BetButtons& b, float tab[4], float up[4], float down[4]) {
+  const float h = b.panel_y1 - b.panel_y0;
+  const float w = std::clamp(h * 0.3f, 24.0f, 30.0f);
+  const float x0 = b.on_left ? b.panel_x0 - 4.0f - w : b.panel_x1 + 4.0f;
+  const float mid = (b.panel_y0 + b.panel_y1) * 0.5f;
+  const float t[4] = {x0, b.panel_y0, x0 + w, b.panel_y1};
+  const float u[4] = {x0, b.panel_y0, x0 + w, mid};
+  const float d[4] = {x0, mid, x0 + w, b.panel_y1};
+  std::copy(t, t + 4, tab);
+  std::copy(u, u + 4, up);
+  std::copy(d, d + 4, down);
+}
 
 bool Hover(PPCContext& ctx, uint8_t* base, float x, float y) {
   std::string path;
   const uint32_t movie = flash::NewestInteractiveMovie(&path);
   if (!movie) return false;
+  const int bet_hot = BetButtonAt(x, y);
+  {
+    std::lock_guard lock(g_bet_mutex);
+    g_bet.hot = bet_hot;
+  }
+  if (bet_hot) return true;
   double stage_x, stage_y;
   ToStage(x, y, stage_x, stage_y);
   const Game game = GameOf(ctx, base, movie);
@@ -589,6 +894,11 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
     ReleaseLatch("click");
     return ClickResult::kHandled;
   }
+  if (const int which = BetButtonAt(x, y)) {
+    PressBetButton(which);
+    REXLOG_INFO("[pointer] click bet {}", which == 1 ? "up" : "down");
+    return ClickResult::kHandled;
+  }
   double stage_x, stage_y;
   ToStage(x, y, stage_x, stage_y);
   const Game game = GameOf(ctx, base, movie);
@@ -598,7 +908,7 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
     const std::string overlay = ActiveOverlay(ctx, base, movie);
     if (!overlay.empty()) {
       if (const uint32_t button = OverlayPromptAt(ctx, base, movie, overlay, stage_x, stage_y)) {
-        PressPrompt(movie, button);
+        HoldOrTap(movie, button);
         REXLOG_INFO("[pointer] click {} prompt {:05X}", overlay, button);
         return ClickResult::kHandled;
       }
@@ -622,7 +932,7 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
       return ClickResult::kHandled;
     }
     if (const uint32_t button = PromptAt(ctx, base, movie, game, stage_x, stage_y)) {
-      PressPrompt(movie, button);
+      HoldOrTap(movie, button);
       REXLOG_INFO("[pointer] click at ({:.0f}, {:.0f}): game prompt {:05X}{}", x, y, button,
                   g_latch.button ? " (held until the next click)" : "");
       return ClickResult::kHandled;
@@ -649,6 +959,7 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
     REXLOG_INFO("[pointer] click at ({:.0f}, {:.0f}): no prompt there", x, y);
     return ClickResult::kMissed;
   }
+  if (IsTransferScreen(path)) return TransferClick(ctx, base, movie, stage_x, stage_y);
   CardMenu m;
   if (!ReadCardMenu(ctx, base, movie, m)) return ClickResult::kNoAdapter;
   // The gallery's "play the tutorial first?" question (GameGallery.CardActivated).
@@ -681,6 +992,14 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y) {
   return ClickResult::kHandled;
 }
 
+void PressPrompt(uint32_t button) { HoldOrTap(flash::NewestInteractiveMovie(), button); }
+
+bool ReleaseHeldPrompt() {
+  if (!g_latch.button) return false;
+  ReleaseLatch("click");
+  return true;
+}
+
 void Escape(PPCContext& ctx, uint8_t* base) {
   if (g_latch.button) {
     ReleaseLatch("Escape");
@@ -695,6 +1014,8 @@ void Escape(PPCContext& ctx, uint8_t* base) {
 }
 
 void Tick(PPCContext& ctx, uint8_t* base) {
+  UpdateBetButtons(ctx, base);
+  UpdateSlider(ctx, base);
   if (g_latch.button && flash::NewestInteractiveMovie() != g_latch.movie) {
     ReleaseLatch("screen changed");
   }

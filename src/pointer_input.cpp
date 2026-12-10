@@ -7,6 +7,7 @@
 #include "pointer_input.h"
 
 #include "fable_ui.h"
+#include "flash_pointer.h"
 #include "point_and_click.h"
 #include "virtual_pad.h"
 
@@ -15,10 +16,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
+#include <utility>
 
 namespace fablepub::pointer {
 namespace {
@@ -96,6 +99,7 @@ struct State {
   // The primary contact: the left button, or a finger through SDL's mouse emulation.
   bool primary_down = false;
   bool dragging = false;
+  bool sliding = false;  // pressed on a slider: moves drag it, and letting go clicks nothing
   Clock::time_point primary_time;
   float start_x = 0.0f;
   float start_y = 0.0f;
@@ -123,24 +127,42 @@ bool UsesLetterbox(State& s) {
 
 // Same fit as the presenter (gpu/xenos/host/present_policy.h, ComputePresentRect, no overscan
 // cutoff): the 16:9 image is centred, with bars on two sides when letterboxing.
-bool ToLayout(State& s, float window_x, float window_y, float& x, float& y) {
+struct Fit {
+  double left = 0.0, top = 0.0, width = 0.0, height = 0.0;  // the game image in window pixels
+};
+
+bool GameFit(State& s, Fit& fit) {
   if (!s.input) return false;
   const rex::PointerState pointer = s.input->GetPointer();
   if (!pointer.window_width || !pointer.window_height) return false;
   const double width = pointer.window_width, height = pointer.window_height;
-  double left = 0.0, top = 0.0, shown_width = width, shown_height = height;
+  fit = {0.0, 0.0, width, height};
   if (UsesLetterbox(s)) {
     if (width * 9.0 > height * 16.0) {
-      shown_width = height * 16.0 / 9.0;
-      left = (width - shown_width) / 2.0;
+      fit.width = height * 16.0 / 9.0;
+      fit.left = (width - fit.width) / 2.0;
     } else {
-      shown_height = width * 9.0 / 16.0;
-      top = (height - shown_height) / 2.0;
+      fit.height = width * 9.0 / 16.0;
+      fit.top = (height - fit.height) / 2.0;
     }
   }
-  x = static_cast<float>((window_x - left) * kLayoutWidth / shown_width);
-  y = static_cast<float>((window_y - top) * kLayoutHeight / shown_height);
   return true;
+}
+
+bool ToLayout(State& s, float window_x, float window_y, float& x, float& y) {
+  Fit fit;
+  if (!GameFit(s, fit)) return false;
+  x = static_cast<float>((window_x - fit.left) * kLayoutWidth / fit.width);
+  y = static_cast<float>((window_y - fit.top) * kLayoutHeight / fit.height);
+  return true;
+}
+
+// When the mouse or touch was last used, in steady-clock milliseconds (0: never).
+std::atomic<int64_t> g_last_used{0};
+
+void MarkUsed() {
+  g_last_used = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    Clock::now().time_since_epoch()).count();
 }
 
 void PrimaryDown(State& s, float x, float y) {
@@ -149,10 +171,17 @@ void PrimaryDown(State& s, float x, float y) {
   s.primary_time = Clock::now();
   s.start_x = s.anchor_x = x;
   s.start_y = s.anchor_y = y;
+  // A slider (Pay Debt's amount) takes the press: its thumb jumps there and follows the pointer.
+  s.sliding = flash_pointer::SliderAt(x, y);
+  if (s.sliding) pnc::Slide(x, y);
 }
 
 void PrimaryMove(State& s, float x, float y) {
   if (!s.primary_down) return;
+  if (s.sliding) {
+    pnc::Slide(x, y);
+    return;
+  }
   if (!s.dragging) {
     if (std::hypot(x - s.start_x, y - s.start_y) < kTapSlop) return;
     s.dragging = true;
@@ -177,6 +206,7 @@ void PrimaryUp(State& s, float x, float y, bool cancel) {
   if (!s.primary_down) return;
   if (!cancel) PrimaryMove(s, x, y);
   s.primary_down = false;
+  if (std::exchange(s.sliding, false)) return;
   if (cancel || s.dragging) return;
   if (Clock::now() - s.primary_time >= kLongPress) {
     vpad::Tap(Lane::kPointerPrimary, vpad::kB);
@@ -201,12 +231,19 @@ void Wheel(State& s, float scroll_x, float scroll_y) {
   s.last_wheel = now;
   s.wheel_x += scroll_x;
   s.wheel_y += scroll_y;
-  auto spend = [](float& turns, uint32_t positive, uint32_t negative) {
-    for (; turns >= 1.0f; turns -= 1.0f) vpad::Tap(Lane::kPointerSteps, positive);
-    for (; turns <= -1.0f; turns += 1.0f) vpad::Tap(Lane::kPointerSteps, negative);
+  auto spend = [](float& turns, uint32_t positive, uint32_t negative, vpad::Channel channel) {
+    for (; turns >= 1.0f; turns -= 1.0f) vpad::Tap(Lane::kPointerSteps, positive, channel);
+    for (; turns <= -1.0f; turns += 1.0f) vpad::Tap(Lane::kPointerSteps, negative, channel);
   };
-  spend(s.wheel_y, vpad::kDpadUp, vpad::kDpadDown);  // positive is away from the player
-  spend(s.wheel_x, vpad::kDpadRight, vpad::kDpadLeft);
+  if (flash_pointer::WheelSlides()) {
+    // A slider on screen (Pay Debt): the wheel nudges it, away from the player for more, as the
+    // stick does; the pad state only, so the menu under the dialog does not move.
+    spend(s.wheel_y, vpad::kDpadRight, vpad::kDpadLeft, vpad::kPadState);
+    spend(s.wheel_x, vpad::kDpadRight, vpad::kDpadLeft, vpad::kPadState);
+    return;
+  }
+  spend(s.wheel_y, vpad::kDpadUp, vpad::kDpadDown, vpad::kBoth);  // positive is away from the player
+  spend(s.wheel_x, vpad::kDpadRight, vpad::kDpadLeft, vpad::kBoth);
 }
 
 // Lets go of everything without pressing anything (focus lost, an overlay took the input).
@@ -244,6 +281,9 @@ void Listener::OnInputEvent(rex::InputEvent& event) {
   // A Fable screen of our own (fable_ui.h) takes the mouse through ImGui the same way.
   const bool blocked = s.ui->IsExclusiveInputActive() || fable_ui::IsModalOpen();
   float x = 0.0f, y = 0.0f;
+  if (event.type == Type::kButtonDown || event.type == Type::kMotion || event.type == Type::kWheel) {
+    MarkUsed();
+  }
   switch (event.type) {
     case Type::kButtonDown:
       if (blocked || Clock::now() - s.focus_gained < kFocusClickGuard ||
@@ -319,6 +359,7 @@ void Stop() {
 }
 
 void Inject(ScriptAction action, MouseButton button, float x, float y, float wheel) {
+  MarkUsed();
   State& s = GetState();
   std::lock_guard lock(s.mutex);
   switch (action) {
@@ -350,6 +391,23 @@ void Inject(ScriptAction action, MouseButton button, float x, float y, float whe
       pnc::Escape();
       break;
   }
+}
+
+bool RecentlyUsed() {
+  const int64_t last = g_last_used.load();
+  const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          Clock::now().time_since_epoch()).count();
+  return last != 0 && now - last < 30'000;
+}
+
+bool LayoutToWindow(float x, float y, float& window_x, float& window_y) {
+  State& s = GetState();
+  std::lock_guard lock(s.mutex);
+  Fit fit;
+  if (!GameFit(s, fit)) return false;
+  window_x = static_cast<float>(fit.left + x * fit.width / kLayoutWidth);
+  window_y = static_cast<float>(fit.top + y * fit.height / kLayoutHeight);
+  return true;
 }
 
 bool WindowToLayout(float window_x, float window_y, float& x, float& y) {

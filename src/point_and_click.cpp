@@ -11,6 +11,7 @@
 #include <rex/logging/log_category.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <string>
@@ -40,6 +41,9 @@ struct Pending {
   float hover_y = 0.0f;
   std::vector<std::pair<float, float>> clicks;
   int escapes = 0;
+  bool slide_moved = false;  // only the latest slide position matters
+  float slide_x = 0.0f;
+  float slide_y = 0.0f;
 };
 
 Pending& GetPending() {
@@ -49,10 +53,22 @@ Pending& GetPending() {
 
 struct Target {
   uint32_t handle = 0;
+  uint32_t data = 0;  // the element data block
+  Transform world;    // the control's full transform, view included
   Rect rect;
   uint32_t prompt = 0;  // the pad button of an on-screen prompt; 0 for a control that takes focus
   std::string id;
 };
+
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+std::mutex g_lit_mutex;
+LitPrompt g_lit;  // guarded by g_lit_mutex
+// After a click puts the stats card away, more clicks wait until it is gone: a second B would
+// leave the menu under it.
+Clock::time_point g_card_closing;  // guest thread only
+constexpr auto kCardCloseTime = 700ms;
 
 // On-screen button prompts, by the id of the button's visual (Skin.xur).
 uint32_t PromptButton(std::string_view visual) {
@@ -103,6 +119,49 @@ void VisibleBounds(const uint8_t* base, uint32_t data, const Transform& parent, 
   }
 }
 
+// A button prompt's picture and label (the Button_X_Overlay visuals: an image, and a text
+// presenter whose id starts with "text_"). XUI draws the picture at its own size from the image
+// element's corner, and the label from the presenter's corner at the prompts' font size.
+bool PromptParts(const uint8_t* base, uint32_t control_data, const Transform& control_world,
+                 LitPrompt& out) {
+  bool icon = false, text = false;
+  int budget = 32;
+  auto walk = [&](auto&& self, uint32_t data, const Transform& parent) -> void {
+    for (; data && budget > 0; data = Load32(base, data + xui::elem::kNext), --budget) {
+      if (!(Load32(base, data + xui::elem::kFlags) & xui::elem::kFlagShown)) continue;
+      const Transform world = parent * xui::LocalTransform(base, data);
+      const Rect r = xui::ScreenRect(base, data, world);
+      if (!icon && xui::IsA(base, xui::Handle(base, data), Class::kImage)) {
+        out.icon[0] = r.left;
+        out.icon[1] = r.top;
+        out.icon[2] = r.right;
+        out.icon[3] = r.bottom;
+        out.icon_scale = world.a;
+        icon = true;
+      } else if (!text && xui::Id(base, data).starts_with("text_")) {
+        out.text[0] = r.left;
+        out.text[1] = r.top;
+        out.text[2] = r.right;
+        out.text[3] = r.bottom;
+        out.text_scale = world.a;
+        text = true;
+      }
+      self(self, Load32(base, data + xui::elem::kFirstChild), world);
+    }
+  };
+  walk(walk, Load32(base, control_data + xui::elem::kFirstChild), control_world);
+  return icon && text;
+}
+
+// How far a prompt's label reaches: its presenter is far wider than the word, so take about half
+// an em a character (the prompts' font is 32 scene units), within the presenter.
+float LabelWidth(const std::string& label, const LitPrompt& parts) {
+  size_t chars = 0;
+  for (const char c : label) chars += (static_cast<unsigned char>(c) & 0xC0) != 0x80;
+  const float width = static_cast<float>(chars) * 0.5f * 32.0f * parts.text_scale;
+  return std::min(width, parts.text[2] - parts.text[0]);
+}
+
 void Collect(const uint8_t* base, uint32_t data, const Transform& parent,
              std::vector<Target>& out, int& budget) {
   for (; data && budget > 0; data = Load32(base, data + xui::elem::kNext), --budget) {
@@ -117,6 +176,8 @@ void Collect(const uint8_t* base, uint32_t data, const Transform& parent,
       if (visual_id.starts_with("XuiButtonOffscreen")) continue;  // input catchers, never shown
       Target t;
       t.handle = handle;
+      t.data = data;
+      t.world = world;
       t.prompt = PromptButton(visual_id);
       t.id = xui::Id(base, data);
       t.rect = xui::ScreenRect(base, data, world);
@@ -130,6 +191,16 @@ void Collect(const uint8_t* base, uint32_t data, const Transform& parent,
         } else {
           bool unused = true;
           Unite(t.rect, shown, unused);
+        }
+      }
+      // A prompt answers on its label as well as its button picture.
+      LitPrompt parts;
+      if (t.prompt && PromptParts(base, data, world, parts)) {
+        const float width = LabelWidth(xui::ControlText(base, handle), parts);
+        if (width > 0.0f) {
+          bool keep = true;
+          Unite(t.rect, Rect{parts.text[0], parts.text[1], parts.text[0] + width, parts.text[3]},
+                keep);
         }
       }
       // Only what is on screen can be pointed at.
@@ -213,9 +284,48 @@ void Focus(PPCContext& ctx, u8* base, const Target& target) {
   CallGuest(ctx, base, sub_820E8B18, target.handle, user, 0);
 }
 
+// The stats card's Back prompt, lit over the dimmed menu while the card is up. A few times a
+// second: the card and the menu under it stay put while it shows.
+void UpdateLitPrompt(PPCContext& ctx, u8* base) {
+  static Clock::time_point last;
+  const auto now = Clock::now();
+  if (now - last < 100ms) return;
+  last = now;
+  LitPrompt next;
+  if (flash_pointer::StatsCardOpen(ctx, base)) {
+    for (const Target& t : CollectTargets(base)) {
+      if (t.prompt != vpad::kB || !PromptParts(base, t.data, t.world, next)) continue;
+      next.label = xui::ControlText(base, t.handle);
+      next.button = t.prompt;
+      next.shown = !next.label.empty();
+      break;
+    }
+  }
+  std::lock_guard lock(g_lit_mutex);
+  if (next.shown != g_lit.shown) {
+    REXLOG_INFO("[pointer] stats card {}{}", next.shown ? "up, lit prompt '" : "away",
+                next.shown ? next.label + "'" : std::string());
+  }
+  next.hot = next.shown && g_lit.hot;
+  g_lit = std::move(next);
+}
+
+// Under the lit prompt: its picture and about as far right as its label reaches (the label's
+// element is much wider than the word).
+bool OverLitPrompt(float x, float y) {
+  std::lock_guard lock(g_lit_mutex);
+  if (!g_lit.shown) return false;
+  const float label = LabelWidth(g_lit.label, g_lit);
+  const float x0 = std::min(g_lit.icon[0], g_lit.text[0]) - 4.0f;
+  const float y0 = std::min(g_lit.icon[1], g_lit.text[1]) - 4.0f;
+  const float x1 = std::max(g_lit.icon[2], g_lit.text[0] + label) + 4.0f;
+  const float y1 = std::max(g_lit.icon[3], g_lit.text[3]) + 4.0f;
+  return x >= x0 && x < x1 && y >= y0 && y < y1;
+}
+
 void RunFrame(PPCContext& ctx, u8* base) {
-  bool hover_moved;
-  float hover_x, hover_y;
+  bool hover_moved, slide_moved;
+  float hover_x, hover_y, slide_x, slide_y;
   std::vector<std::pair<float, float>> clicks;
   int escapes;
   {
@@ -224,12 +334,34 @@ void RunFrame(PPCContext& ctx, u8* base) {
     hover_moved = std::exchange(p.hover_moved, false);
     hover_x = p.hover_x;
     hover_y = p.hover_y;
+    slide_moved = std::exchange(p.slide_moved, false);
+    slide_x = p.slide_x;
+    slide_y = p.slide_y;
     clicks.swap(p.clicks);
     escapes = std::exchange(p.escapes, 0);
   }
   flash_pointer::Tick(ctx, base);
+  UpdateLitPrompt(ctx, base);
+  if (slide_moved) flash_pointer::Slide(ctx, base, slide_x, slide_y);
   for (; escapes > 0; --escapes) flash_pointer::Escape(ctx, base);
   if (!hover_moved && clicks.empty()) return;
+  // A stats card over the menu: the menu under it waits, and any click puts the card away, as B
+  // or letting go of the held trigger would.
+  if (flash_pointer::StatsCardOpen(ctx, base)) {
+    if (hover_moved) {
+      const bool hot = OverLitPrompt(hover_x, hover_y);
+      std::lock_guard lock(g_lit_mutex);
+      g_lit.hot = hot;
+    }
+    if (clicks.empty()) return;
+    const auto [x, y] = clicks.front();
+    if (flash_pointer::ReleaseHeldPrompt()) return;
+    if (Clock::now() - g_card_closing < kCardCloseTime) return;
+    g_card_closing = Clock::now();
+    vpad::Tap(vpad::Lane::kPointerPrimary, vpad::kB);
+    REXLOG_INFO("[pointer] click at ({:.0f}, {:.0f}): put the stats card away (B)", x, y);
+    return;
+  }
   const std::vector<Target> targets = CollectTargets(base);
   // A scene with menu items of its own is driven by XUI; one with only button prompts (the card
   // grids, the games) is driven by its Flash movie.
@@ -244,9 +376,11 @@ void RunFrame(PPCContext& ctx, u8* base) {
     }
   }
   for (const auto& [x, y] : clicks) {
+    // A held trigger prompt ("Stats") lets go on the next click, which does nothing else.
+    if (flash_pointer::ReleaseHeldPrompt()) continue;
     const Target* t = HitTest(targets, x, y);
     if (t && t->prompt) {
-      vpad::Tap(vpad::Lane::kPointerPrimary, t->prompt);
+      flash_pointer::PressPrompt(t->prompt);
       REXLOG_INFO("[pointer] click at ({:.0f}, {:.0f}): prompt '{}'", x, y, t->id);
     } else if (t) {
       Focus(ctx, base, *t);
@@ -263,6 +397,11 @@ void RunFrame(PPCContext& ctx, u8* base) {
 }
 
 }  // namespace
+
+LitPrompt GetLitPrompt() {
+  std::lock_guard lock(g_lit_mutex);
+  return g_lit;
+}
 
 void Hover(float x, float y) {
   Pending& p = GetPending();
@@ -282,6 +421,14 @@ void Escape() {
   Pending& p = GetPending();
   std::lock_guard lock(p.mutex);
   if (p.escapes < 2) ++p.escapes;
+}
+
+void Slide(float x, float y) {
+  Pending& p = GetPending();
+  std::lock_guard lock(p.mutex);
+  p.slide_moved = true;
+  p.slide_x = x;
+  p.slide_y = y;
 }
 
 }  // namespace fablepub::pnc
