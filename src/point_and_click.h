@@ -44,7 +44,11 @@ void Click(float x, float y);
 /** The Escape key: pause in the games, back on the menus. Any thread. */
 void Escape();
 
-/** A press on a slider moved to a layout position (flash_pointer::SliderAt). Any thread. */
+/** A press on a slider moved to a layout position (SliderAt, flash_pointer::SliderAt). Any
+ * thread. */
 void Slide(float x, float y);
+
+/** Whether a layout position is on an XUI slider (the Settings volumes). Any thread. */
+bool SliderAt(float x, float y);
 
 }  // namespace fablepub::pnc

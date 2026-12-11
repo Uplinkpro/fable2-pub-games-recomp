@@ -171,8 +171,9 @@ void PrimaryDown(State& s, float x, float y) {
   s.primary_time = Clock::now();
   s.start_x = s.anchor_x = x;
   s.start_y = s.anchor_y = y;
-  // A slider (Pay Debt's amount) takes the press: its thumb jumps there and follows the pointer.
-  s.sliding = flash_pointer::SliderAt(x, y);
+  // A slider (Pay Debt's amount, the Settings volumes) takes the press: its thumb goes there and
+  // follows the pointer.
+  s.sliding = flash_pointer::SliderAt(x, y) || pnc::SliderAt(x, y);
   if (s.sliding) pnc::Slide(x, y);
 }
 

@@ -57,6 +57,8 @@ struct Target {
   Transform world;    // the control's full transform, view included
   Rect rect;
   uint32_t prompt = 0;  // the pad button of an on-screen prompt; 0 for a control that takes focus
+  bool slider = false;  // an XuiSlider: pressed and dragged, never pressed with A
+  bool carousel = false;  // a list showing one item that left and right change (Controls)
   std::string id;
 };
 
@@ -169,7 +171,36 @@ void Collect(const uint8_t* base, uint32_t data, const Transform& parent,
     if (!(flags & xui::elem::kFlagShown)) continue;  // hidden, with everything inside it
     const Transform world = parent * xui::LocalTransform(base, data);
     const uint32_t handle = xui::Handle(base, data);
-    if (IsInteractive(base, handle)) {
+    // A list that shows one item at a time across a wide strip is a carousel (Controls' game
+    // list, "< Fortune's Tower >"): its halves step it left and right.
+    if (xui::IsA(base, handle, Class::kList) || xui::IsA(base, handle, Class::kCommonList)) {
+      int shown_items = 0;
+      int items_budget = 64;
+      for (uint32_t c = Load32(base, data + xui::elem::kFirstChild); c && items_budget > 0;
+           c = Load32(base, c + xui::elem::kNext), --items_budget) {
+        if ((Load32(base, c + xui::elem::kFlags) & xui::elem::kFlagShown) &&
+            IsInteractive(base, xui::Handle(base, c))) {
+          ++shown_items;
+        }
+      }
+      const Rect r = xui::ScreenRect(base, data, world);
+      if (shown_items == 1 && r.right - r.left > 2.0f * (r.bottom - r.top)) {
+        Target t;
+        t.handle = handle;
+        t.data = data;
+        t.world = world;
+        t.carousel = true;
+        t.id = xui::Id(base, data);
+        t.rect = r;
+        out.push_back(std::move(t));
+        continue;
+      }
+    }
+    // Sliders are plain controls drawn by an XuiSlider visual (the Settings volumes).
+    const bool slider =
+        xui::IsA(base, handle, Class::kControl) &&
+        xui::Id(base, Load32(base, data + xui::elem::kFirstChild)).starts_with("XuiSlider");
+    if (IsInteractive(base, handle) || slider) {
       if (flags & xui::elem::kFlagDisabled) continue;
       const uint32_t visual = Load32(base, data + xui::elem::kFirstChild);
       const std::string visual_id = xui::Id(base, visual);
@@ -178,7 +209,8 @@ void Collect(const uint8_t* base, uint32_t data, const Transform& parent,
       t.handle = handle;
       t.data = data;
       t.world = world;
-      t.prompt = PromptButton(visual_id);
+      t.slider = slider;
+      t.prompt = slider ? 0 : PromptButton(visual_id);
       t.id = xui::Id(base, data);
       t.rect = xui::ScreenRect(base, data, world);
       bool any = false;
@@ -312,6 +344,139 @@ void UpdateLitPrompt(PPCContext& ctx, u8* base) {
 
 // Under the lit prompt: its picture and about as far right as its label reaches (the label's
 // element is much wider than the word).
+// --- XUI sliders ----------------------------------------------------------------------------------
+// An XuiSlider moves a step at a time with left and right, and its scene applies each change (the
+// volumes). A press or drag sets a goal on its bar, and the knob is walked there with those same
+// steps, one each time the last has shown, so the scene sees what a pad would do.
+
+std::mutex g_slider_mutex;
+std::vector<Rect> g_slider_rects;  // the sliders on screen, for the pointer layer; guarded
+
+struct XuiSlide {
+  uint32_t handle = 0;  // the slider being walked, 0 when none
+  float goal = 0.0f;    // where on its bar the knob should be, 0 to 1
+  float last = -1.0f;   // where the knob was at the last step
+  float step = 0.0f;    // how far a step moves it, once seen
+  int stuck = 0;        // steps that moved nothing: the end of the bar
+  Clock::time_point next;
+};
+XuiSlide g_slide;  // guest thread only
+constexpr auto kSlideStepTime = 90ms;
+
+// The slider's bar and knob (GraphicBar, and barTracker inside SliderBody).
+bool SliderParts(const uint8_t* base, const Target& t, Rect& bar, Rect& knob) {
+  bool has_bar = false, has_knob = false;
+  int budget = 48;
+  auto walk = [&](auto&& self, uint32_t data, const Transform& parent) -> void {
+    for (; data && budget > 0; data = Load32(base, data + xui::elem::kNext), --budget) {
+      const Transform world = parent * xui::LocalTransform(base, data);
+      const std::string id = xui::Id(base, data);
+      if (id == "GraphicBar") {
+        bar = xui::ScreenRect(base, data, world);
+        has_bar = true;
+      } else if (id == "barTracker") {
+        knob = xui::ScreenRect(base, data, world);
+        has_knob = true;
+      }
+      self(self, Load32(base, data + xui::elem::kFirstChild), world);
+    }
+  };
+  walk(walk, Load32(base, t.data + xui::elem::kFirstChild), t.world);
+  return has_bar && has_knob && bar.right > bar.left;
+}
+
+float KnobAt(const Rect& bar, const Rect& knob) {
+  return std::clamp(((knob.left + knob.right) * 0.5f - bar.left) / (bar.right - bar.left), 0.0f,
+                    1.0f);
+}
+
+// Sets a slider's goal from a layout x: its knob's middle goes under the pointer.
+void SlideTo(PPCContext& ctx, u8* base, const Target& t, float x) {
+  Rect bar, knob;
+  if (!SliderParts(base, t, bar, knob)) return;
+  Focus(ctx, base, t);
+  const float goal = std::clamp((x - bar.left) / (bar.right - bar.left), 0.0f, 1.0f);
+  if (g_slide.handle != t.handle) {
+    g_slide = {};
+    g_slide.handle = t.handle;
+    REXLOG_INFO("[pointer] slide '{}' to {:.2f}", t.id, goal);
+  }
+  if (goal != g_slide.goal) g_slide.stuck = 0;
+  g_slide.goal = goal;
+}
+
+// The slider under a press or drag: the one whose band holds y, else the nearest.
+bool SlideXui(PPCContext& ctx, u8* base, const std::vector<Target>& targets, float x, float y) {
+  const Target* best = nullptr;
+  float best_distance = 0.0f;
+  for (const Target& t : targets) {
+    if (!t.slider) continue;
+    const float distance = std::abs((t.rect.top + t.rect.bottom) * 0.5f - y);
+    if (!best || distance < best_distance) {
+      best = &t;
+      best_distance = distance;
+    }
+  }
+  if (!best) return false;
+  SlideTo(ctx, base, *best, x);
+  return true;
+}
+
+// One step toward the goal, when the last one has shown.
+void TickSlide(PPCContext& ctx, u8* base) {
+  if (!g_slide.handle || Clock::now() < g_slide.next) return;
+  const std::vector<Target> targets = CollectTargets(base);
+  const auto it = std::find_if(targets.begin(), targets.end(),
+                               [](const Target& t) { return t.handle == g_slide.handle; });
+  Rect bar, knob;
+  if (it == targets.end() || !SliderParts(base, *it, bar, knob)) {
+    g_slide = {};
+    return;
+  }
+  const float at = KnobAt(bar, knob);
+  if (g_slide.last >= 0.0f) {
+    const float moved = std::abs(at - g_slide.last);
+    if (moved < 0.002f) {
+      if (++g_slide.stuck >= 2) {  // at an end of the bar
+        g_slide = {};
+        return;
+      }
+    } else {
+      g_slide.step = moved;
+      g_slide.stuck = 0;
+    }
+  }
+  const float tolerance = g_slide.step > 0.0f ? g_slide.step * 0.5f : 0.02f;
+  if (std::abs(g_slide.goal - at) <= tolerance) {
+    g_slide = {};
+    return;
+  }
+  if (xui::FocusHandle(base, 0) != it->handle) Focus(ctx, base, *it);
+  vpad::Tap(vpad::Lane::kPointerSteps, g_slide.goal > at ? vpad::kDpadRight : vpad::kDpadLeft,
+            vpad::kKeystrokes);
+  g_slide.last = at;
+  g_slide.next = Clock::now() + kSlideStepTime;
+}
+
+// Whether the focused scene has menu items of its own: an XUI menu over a Flash screen (the
+// pause menu over a table) holds the input. Also publishes where its sliders are. A few times a
+// second.
+void UpdateMenuOver(const u8* base) {
+  static Clock::time_point last;
+  const auto now = Clock::now();
+  if (now - last < 100ms) return;
+  last = now;
+  const std::vector<Target> targets = CollectTargets(base);
+  flash_pointer::SetMenuOver(
+      std::any_of(targets.begin(), targets.end(), [](const Target& t) { return !t.prompt; }));
+  std::vector<Rect> sliders;
+  for (const Target& t : targets) {
+    if (t.slider) sliders.push_back(t.rect);
+  }
+  std::lock_guard lock(g_slider_mutex);
+  g_slider_rects = std::move(sliders);
+}
+
 bool OverLitPrompt(float x, float y) {
   std::lock_guard lock(g_lit_mutex);
   if (!g_lit.shown) return false;
@@ -340,9 +505,13 @@ void RunFrame(PPCContext& ctx, u8* base) {
     clicks.swap(p.clicks);
     escapes = std::exchange(p.escapes, 0);
   }
+  UpdateMenuOver(base);
   flash_pointer::Tick(ctx, base);
   UpdateLitPrompt(ctx, base);
-  if (slide_moved) flash_pointer::Slide(ctx, base, slide_x, slide_y);
+  if (slide_moved && !SlideXui(ctx, base, CollectTargets(base), slide_x, slide_y)) {
+    flash_pointer::Slide(ctx, base, slide_x, slide_y);
+  }
+  TickSlide(ctx, base);
   for (; escapes > 0; --escapes) flash_pointer::Escape(ctx, base);
   if (!hover_moved && clicks.empty()) return;
   // A stats card over the menu: the menu under it waits, and any click puts the card away, as B
@@ -382,6 +551,15 @@ void RunFrame(PPCContext& ctx, u8* base) {
     if (t && t->prompt) {
       flash_pointer::PressPrompt(t->prompt);
       REXLOG_INFO("[pointer] click at ({:.0f}, {:.0f}): prompt '{}'", x, y, t->id);
+    } else if (t && t->slider) {
+      SlideTo(ctx, base, *t, x);  // A would answer the dialog's own default (Confirm)
+    } else if (t && t->carousel) {
+      Focus(ctx, base, *t);
+      const bool right = x >= (t->rect.left + t->rect.right) * 0.5f;
+      vpad::Tap(vpad::Lane::kPointerPrimary, right ? vpad::kDpadRight : vpad::kDpadLeft,
+                vpad::kKeystrokes);
+      REXLOG_INFO("[pointer] click at ({:.0f}, {:.0f}): '{}' {}", x, y, t->id,
+                  right ? "right" : "left");
     } else if (t) {
       Focus(ctx, base, *t);
       vpad::Tap(vpad::Lane::kPointerPrimary, vpad::kA, vpad::kKeystrokes);
@@ -401,6 +579,12 @@ void RunFrame(PPCContext& ctx, u8* base) {
 LitPrompt GetLitPrompt() {
   std::lock_guard lock(g_lit_mutex);
   return g_lit;
+}
+
+bool SliderAt(float x, float y) {
+  std::lock_guard lock(g_slider_mutex);
+  return std::any_of(g_slider_rects.begin(), g_slider_rects.end(),
+                     [&](const Rect& r) { return r.Contains(x, y); });
 }
 
 void Hover(float x, float y) {

@@ -2,7 +2,7 @@
 #
 # Usage: scripts\run-game.ps1 [-Config Debug] [-Seconds 60] [-LogLevel info] [-Name run]
 #        [-InputScript '10:A,14:A'] [-Capture 30,40] [-GameRoot <path>] [-FromShare]
-#        [-Extra @('--foo=bar')]
+#        [-RealSave] [-KeepTestSave] [-Extra @('--foo=bar')]
 #
 # By default the build output is mirrored to %LOCALAPPDATA%\fablepub-recomp\bin\<Config> (robocopy,
 # only changed files) and run from there with a local copy of the game files. Running straight from
@@ -31,6 +31,8 @@ param(
     [int[]]$CaptureCrop = @(),
     [string]$GameRoot = '',
     [switch]$FromShare,
+    [switch]$RealSave,
+    [switch]$KeepTestSave,
     [string[]]$Extra = @()
 )
 
@@ -66,7 +68,26 @@ $err = Join-Path $logDir "$Name-$stamp.stderr.log"
 
 # Start-Process does not quote arguments, so paths passed to the game must not contain spaces.
 foreach ($p in $log, $GameRoot) { if ($p -match '\s') { throw "path contains spaces: $p" } }
-$gameArgs = @("--game_data_root=$GameRoot", "--log.level=$LogLevel", "--log.file_name=$log") + $Extra
+$gameArgs = @("--game_data_root=$GameRoot", "--log.level=$LogLevel", "--log.file_name=$log")
+# A run plays on a copy of the player's saves (%APPDATA%\fablepub\user), taken fresh each run, so
+# scripted bets, payments and unlocks never touch real progress. -KeepTestSave carries the copy over
+# from the last run; -RealSave plays on the real saves.
+if (-not $RealSave) {
+    $testUser = Join-Path $work 'test-user'
+    $realUser = Join-Path $env:APPDATA 'fablepub\user'
+    if (-not $KeepTestSave -or -not (Test-Path $testUser)) {
+        if (Test-Path $realUser) {
+            robocopy $realUser $testUser /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy of the saves failed with code $LASTEXITCODE" }
+            $global:LASTEXITCODE = 0
+        } else {
+            New-Item -ItemType Directory -Force $testUser | Out-Null
+        }
+    }
+    if ($testUser -match '\s') { throw "path contains spaces: $testUser" }
+    $gameArgs += "--app.user_root=$testUser"
+}
+$gameArgs += $Extra
 if ($InputScript) { $env:FABLEPUB_INPUT_SCRIPT = $InputScript }
 # A scripted run ignores the real mouse, so a hand on the mouse cannot disturb it.
 if ($InputScript -and -not $Mouse) { $env:FABLEPUB_SCRIPT_ONLY = '1' }

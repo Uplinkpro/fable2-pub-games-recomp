@@ -28,6 +28,10 @@ ClickResult Click(PPCContext& ctx, uint8_t* base, float x, float y);
 /** Per-frame work: activates a clicked item once the selection has moved onto it. */
 void Tick(PPCContext& ctx, uint8_t* base);
 
+/** Whether an XUI menu sits over the Flash screen (the pause menu, Help & Options): the screen
+ * under it takes no input, so its added controls hide. Guest thread. */
+void SetMenuOver(bool over);
+
 /** Escape: Start (the pause menu) while one of the games runs, B (back) on any other screen. A
  * held trigger prompt is let go first. Guest thread. */
 void Escape(PPCContext& ctx, uint8_t* base);

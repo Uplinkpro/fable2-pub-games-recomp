@@ -536,6 +536,8 @@ bool PlateBox(PPCContext& ctx, uint8_t* base, uint32_t movie, const BetPanel& pa
   return out.x1 > out.x0 && out.y1 > out.y0;
 }
 
+bool g_menu_over = false;  // guest thread only
+
 std::mutex g_bet_mutex;
 BetButtons g_bet;                // published for fable_ui; guarded by g_bet_mutex
 Game g_bet_game = Game::kNone;   // guest thread only
@@ -562,7 +564,8 @@ void UpdateBetButtons(PPCContext& ctx, uint8_t* base) {
   g_bet_updated = now;
   BetButtons next;
   Game game = Game::kNone;
-  const uint32_t movie = pointer::RecentlyUsed() ? flash::NewestInteractiveMovie() : 0;
+  const uint32_t movie =
+      pointer::RecentlyUsed() && !g_menu_over ? flash::NewestInteractiveMovie() : 0;
   if (movie) game = GameOf(ctx, base, movie);
   if (game != Game::kNone) {
     const std::string overlay = ActiveOverlay(ctx, base, movie);
@@ -725,6 +728,12 @@ void UpdateSlider(PPCContext& ctx, uint8_t* base) {
     }
   }
   std::lock_guard lock(g_slider_mutex);
+  if (tracks.size() != g_slider_tracks.size()) {
+    for (const auto& t : tracks) {
+      REXLOG_INFO("[pointer] slider ({:.0f}, {:.0f})-({:.0f}, {:.0f})", t[0], t[1], t[2], t[3]);
+    }
+    if (tracks.empty()) REXLOG_INFO("[pointer] sliders gone");
+  }
   g_slider_tracks = std::move(tracks);
 }
 
@@ -1012,6 +1021,8 @@ void Escape(PPCContext& ctx, uint8_t* base) {
   vpad::Tap(vpad::Lane::kPointerKeys, in_game ? vpad::kStart : vpad::kB);
   REXLOG_INFO("[pointer] Escape: {}", in_game ? "Start (pause)" : "B (back)");
 }
+
+void SetMenuOver(bool over) { g_menu_over = over; }
 
 void Tick(PPCContext& ctx, uint8_t* base) {
   UpdateBetButtons(ctx, base);

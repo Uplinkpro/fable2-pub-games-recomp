@@ -152,11 +152,23 @@ Hover highlights and clicks choose on every screen type. The pointer layer now h
 
 **Checked** (Debug and Release, scripted pointer sessions with captures): main menu, patron menu and Select Game hover and click; Leaderboards' dialog; the "B Back" prompt; a click on empty space does nothing; the variant grid (hover cards 6 and 9, click card 2 flips its info, a locked card stays locked); Spinnerbox (click the Spin and Bank prompts, banking rows by hover, Cancel prompt); Keystone (hover arch stones 12 and 6, click to bet on 6 and on 15: gold 100 → 95 → 90); Fortune's Tower (click Deal, then Bank); the Cow and Corset (Spinnerbox) tutorial's first steps and the whole Fortune's Tower tutorial by clicks alone (Release, 2026-12-06: Adjust Bet to 15, two hands, Take Offer, End Tutorial back to the gallery); every Keystone legend (Place Bet, Odds held, Bank, Stats held), Bank → Cash Out & Exit Game, Escape → pause menu and back; Spinnerbox Adjust Bet, wheel, then Spin by label and by icon (2026-12-07).
 
+### Closing the gaps (2026-12-09/10)
+
+- **Bet buttons** (`flash_pointer.cpp` publishes `BetButtons`, `fable_skin.cpp` draws them): a slim board in the bet panel's own style beside Fortune's Tower's `BetInfo`, Spinnerbox's `betStats` and Keystone's `spaceStats`, shown while the pointer is in use and the game takes bets (Fortune's Tower: its stick legend or the tutorial's bet step; Spinnerbox: its "Adjust Bet" legend; Keystone: a spot is chosen). The chevrons step the bet as the stick or D-pad does (Keystone: A and B on the chosen spot). The panels' plates are read from the SWFs: the clips' bounds include drop shadows and sparkles. Hidden while an XUI menu sits over the table (`SetMenuOver`).
+- **Overlay names**: OverlayManager attaches its alerts by instance name, `overlay_quitgame` ("Are you certain?"), `overlay_needchips` and `overlay_star`, which come first in the list since they open over the menus. Lines of text in a dialog (`line<N>` without `select<N>` highlights) are not rows.
+- **Sliders**: Pay Debt (`TransferScreen.swf`: `_root.overlay_banksub`, value `_root.cardMenu.bankSliderDelta`), the tables' bank (`pubGame.overlayManager.bankSliderDelta`) and their Flash settings: a press on the bar sets the value there and a drag follows (`pointer_input` hands the press to `pnc::Slide` instead of D-pad steps), and the wheel nudges it. XUI sliders (`XuiSlider` visuals: the Settings volumes) are walked to the pointer with their own left and right steps, one each time the knob has moved, so the scene applies each change as it does for a pad.
+- **Pay Debt** prompts press B and A (a click there used to be A, so Cancel paid). Clicks elsewhere on it do nothing.
+- **Stats card** (`StatsCardOpen`: Character.swf's `triggerToggle` on the show or bank screen): the dimmed menu under it takes no hover or click, any click puts it away (B, or letting go of the held trigger; a second click within 0.7 s waits), and the menu's own Back prompt is drawn lit over the dimmed one (`LitPrompt`: its picture, and its label from `xui::ControlText`, the game font at 32 scene units).
+- **XUI prompts** answer on their label too: XUI draws it with a text presenter (`text_*`), sized here from the label's length so neighbouring prompts don't overlap.
+- **Carousels**: a list that shows one item across a wide strip (Controls' game list) steps left or right by which half is clicked.
+- **Change Character**: hover selects the card under the pointer directly (`MoveSelection`), so cards never flip on the way.
+- **Test runs** (`scripts\run-game.ps1`) play on a fresh copy of `%APPDATA%\fablepub\user` each run (`-KeepTestSave` keeps the copy, `-RealSave` uses the real saves): sitting at a table borrows chips, and a run that is cut off leaves them as debt.
+
+**Checked** (Release, scripted pointer sessions with captures): bet buttons in all three games (Spinnerbox 1 → 4 → 3; Keystone up to the arch's limit of 10; Fortune's Tower's tutorial bet step); Pay Debt (slider click and drag, wheel, Cancel without saving); Get Chips slider and Confirm (chips 100 → 309); the Settings volumes (Sounds 5 → 1 by click, Music 5 → 10 by drag); Controls' game list; View Stats and the held Stats prompt; Reset Patron's Cancel; Keystone's "Are you certain?" Cancel; the inventory, concept art and merge cards; Keystone's inside bets (hover Pair, Run, Trips; bet on Pair, then raise it).
+
 **Gaps:**
-- XUI lists (the Controls list; Leaderboards is removed from the main menu, it needed Live) and the Settings sliders: hover focuses, the wheel and drags move, but rows inside an `XuiList` and slider positions are not clicked directly yet.
-- Not tried yet: Keystone's inside-bet phase (same code, other spot group), the inventory, concept art and transfer card grids, the banking sub-menu (amount), the in-game pause menu.
 - Flash prompts have no hover highlight (the game has none for them either).
-- Touch: single-finger taps, holds and swipes through SDL's mouse emulation; multi-finger gestures still need the SDK patch.
+- Touch: single-finger taps, holds and swipes through SDL's mouse emulation; multi-finger gestures still need the SDK patch. A real touch screen and a real mouse by hand are still to be tried.
 
 ## 5. Risks
 
