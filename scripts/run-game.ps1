@@ -2,7 +2,11 @@
 #
 # Usage: scripts\run-game.ps1 [-Config Debug] [-Seconds 60] [-LogLevel info] [-Name run]
 #        [-InputScript '10:A,14:A'] [-Capture 30,40] [-GameRoot <path>] [-FromShare]
-#        [-RealSave] [-KeepTestSave] [-FreshSave] [-Seed 1234] [-Extra @('--foo=bar')]
+#        [-RealSave] [-KeepTestSave] [-FreshSave] [-Seed 1234] [-Fable2Saves <folder>]
+#        [-Extra @('--foo=bar')]
+#
+# -Fable2Saves links a Fable II saves folder (fablepub.fable2_saves, docs\FABLE2_LINK.md). The game
+# writes into it, so test on a copy.
 #
 # -Seed (0-32767) sets FABLEPUB_RANDOM_SEED: the Flash player's random generator starts from that
 # number instead of the tick count, so deals, rolls and spins repeat (see src\diag_hooks.cpp).
@@ -38,6 +42,7 @@ param(
     [switch]$KeepTestSave,
     [switch]$FreshSave,
     [int]$Seed = -1,
+    [string]$Fable2Saves = '',
     [string[]]$Extra = @()
 )
 
@@ -94,6 +99,10 @@ if (-not $RealSave) {
     }
     if ($testUser -match '\s') { throw "path contains spaces: $testUser" }
     $gameArgs += "--app.user_root=$testUser"
+}
+if ($Fable2Saves) {
+    if ($Fable2Saves -match '\s') { throw "path contains spaces: $Fable2Saves" }
+    $gameArgs += "--fablepub.fable2_saves=$Fable2Saves"
 }
 $gameArgs += $Extra
 if ($InputScript) { $env:FABLEPUB_INPUT_SCRIPT = $InputScript }

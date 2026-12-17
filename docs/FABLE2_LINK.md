@@ -2,6 +2,28 @@
 
 On the Xbox 360, Pub Games could read Fable II saves to merge a patron with a Fable II hero ("Merge Characters": name, portrait, gold), and the winnings carried into Fable II. Goal: keep that working with the PC recomp at <https://github.com/himdo/Fable-2-Recomp>.
 
+## Status (2026-12-17): implemented, live link with backups
+
+- **Setting:** `--fablepub.fable2_saves=<folder>`, set in RecompLauncher by the optional input "Your Fable II saves" (`recomplauncher.json`, role `other`, a folder), or by `scripts\run-game.ps1 -Fable2Saves <folder>`. Any of these folders works:
+  - the Fable 2 recomp's `saves` folder (it holds `<XUID>\4D5307F1`)
+  - a profile folder inside it
+  - the `4D5307F1` folder
+  - the Fable 2 recomp's own folder, with `saves` inside it
+
+  A folder with no Fable II saves gets a warning in the log, and the link stays off.
+- **Runtime:** `src/fable2_link.cpp` calls `IContentManager::SetTitleContentRoot(0x4D5307F1, <saves folder>)`. That's a small SDK addition, kept as `patches/rexglue/0002-title-content-root.patch` and applied by `scripts\build-rexglue.cmd`. Listing, opening and writing title `4D5307F1`'s content then use the Fable 2 recomp's folder in place: no junction, no copies, and nothing of Fable II's in Pub Games' own user folder. RecompLauncher's save backups of `{data}/user` stay Pub Games' own.
+- **Backups:** before the game runs, every profile's `4D5307F1` folder is copied to `<user root>\fable2-backups\<yyyyMMdd-HHmmss>\`, and the last 10 are kept.
+- **Tested** (Release, the 100% save below unpacked into a Fable 2 style folder, `B13EBABEBABEBABE\4D5307F1\00000001\Hero000\`):
+  - Character select lists the hero "King" in the first Hero slot.
+  - Picking King plays with the hero's holdings (`UpdatePlayerHoldings|gold:889600; debt:…`), and "Fabled Financier" unlocks on the gold.
+  - A Fortune's Tower hand and Bank → Cash Out & Exit Game → Continue writes the result into the Fable II save: `Fable2PubInfo.xml` gets the new debt (226 → 241), `PointsEarned0="15"` and `LastPlayedGameName="FortunesTower"`. No other file in the save is touched.
+  - The backup keeps the file as it was.
+- **Not tested yet:**
+  - Merge Characters with a Fable II hero
+  - whether the Fable 2 recomp itself picks up the gold and debt Pub Games writes (that needs the Fable 2 recomp)
+  - hero portraits: the test save has no `CharacterImage.dds`, so King shows the game's hero silhouette
+  - a Fable 2 recomp profile with a XUID other than `B13EBABEBABEBABE`: the link only finds saves under the XUID Pub Games signs in with
+
 ## Test result (2026-12-06), which supersedes the "blocks" and "runtime fix" parts below
 
 - I used a 100% Fable II save from <https://github.com/CDAGaming/Fable2_SaveCollection> (`100_Sacrifice/Male/Hero000`, a `CON` package). It contains `Fable2PubInfo.xml`: `<FablePubCharacter Name="King" GoldBalance="889600" Debt="226" …/>`, the same format as Pub Games' own patron saves.

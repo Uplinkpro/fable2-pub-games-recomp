@@ -18,7 +18,7 @@ rexglue_project(fablepub OUTPUT_DIR generated/default)
 # Host sources. src/main.cpp stays on the executable.
 set(FABLEPUB_HOST_SOURCES src/fablepub_hooks.cpp src/virtual_pad.cpp src/pointer_input.cpp
     src/xui_tree.cpp src/point_and_click.cpp src/flash_movie.cpp src/flash_pointer.cpp
-    src/fable_art.cpp src/fable_skin.cpp src/fable_achievements.cpp)
+    src/fable_art.cpp src/fable_skin.cpp src/fable_achievements.cpp src/fable2_link.cpp)
 
 # Logging wrappers around guest functions, for boot debugging (see PLAN.md, Phase 3).
 option(FABLEPUB_DIAG_HOOKS "Build the diagnostic guest-function hooks in src/diag_hooks.cpp" ON)

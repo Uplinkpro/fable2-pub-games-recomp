@@ -10,6 +10,14 @@
       "help": "It is in the console's or Xenia's content folder, under 5841091D\\000D0000.",
       "formats": [{ "type": "file" }],
       "check": { "ids": ["5841091D"] }
+    },
+    {
+      "id": "fable2saves",
+      "label": "Your Fable II saves (optional): the Fable 2 recomp's saves folder, for your Fable II heroes and their gold.",
+      "help": "The \"saves\" folder next to fable_2.exe (the Fable 2 recomp's folder works too). Pub Games reads and writes these saves in place and backs them up first.",
+      "role": "other",
+      "optional": true,
+      "formats": [{ "type": "folder" }]
     }
   ],
   "start": {
@@ -19,7 +27,8 @@
       "--app.user_root={data}/user",
       "--app.cache_root={data}/cache",
       "--app.log_root={data}/logs",
-      "--app.config_file={data}/fablepub.toml"
+      "--app.config_file={data}/fablepub.toml",
+      "--fablepub.fable2_saves={input:fable2saves}"
     ]
   },
   "saves": ["{data}/user"],

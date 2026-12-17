@@ -142,11 +142,12 @@ These work on the command line (RecompLauncher sets the common ones for you):
 | `--hid.mnk_mode=true` | Keyboard as controller |
 | `--fablepub.mouse=false` | Turn mouse and touch input off |
 | `--ui.cursor_timeout=<seconds>` | Hide an idle cursor after this long (default 3) |
+| `--fablepub.fable2_saves=<folder>` | Your *Fable II* heroes: the Fable 2 recomp's `saves` folder. Pub Games reads and writes those saves in place, after backing them up to `fable2-backups` in your user folder |
 
 ## Known limitations
 
 - **No Xbox LIVE features.** Online leaderboards are gone; everything else plays offline.
-- **Fable II link.** Bringing heroes and gold over from a *Fable II* save is planned but not yet available ([design notes](docs/FABLE2_LINK.md)).
+- **Fable II link.** Your *Fable II* heroes from the Fable 2 recomp appear on character select and play with their own gold and debt, written back into their saves (backed up first). Merging a patron with a hero, hero portraits, and checking the gold in the Fable 2 recomp are still to be tested ([notes](docs/FABLE2_LINK.md)).
 - **Touch.** Single-finger taps, holds and swipes work; multi-finger gestures don't yet. A touch-only player leaves a table through Bank → Cash Out & Exit Game.
 - **Language.** The "Exit Game" label is in English; other languages keep the game's own text for that button.
 

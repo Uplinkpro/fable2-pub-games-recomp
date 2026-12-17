@@ -48,6 +48,7 @@ In use (set up in Phase 0, 2026-12-05):
 - `scripts/build-rexglue.cmd` loads `vcvars64`, puts LLVM 22 ahead of VS's bundled Clang 19, then configures and installs the SDK.
 - The project lives on a network share, `V:\Claude\Fable II Pub Games - Recomp` (`\\RETRO-TOWER\Development\Claude\…`), where the desktop works on it directly. Git trusts it through a `safe.directory` entry for this folder only. Builds are slow over SMB (configuring the SDK alone took about 13 minutes).
 - Since 2026-12-16 the laptop works on a local copy, `C:\Development\Fable II Pub Games - Recomp`, kept in two-way sync with the share by Syncthing. One machine works on the project at a time; a `*.sync-conflict-*` file means both changed the same file. Build trees are not synced (the laptop's `.stignore` skips `out/`, `third_party/rexglue-sdk/out/build` and `third_party/rexglue-sdk/out/win-amd64`), so each machine builds its own. The installed SDK (`third_party/rexglue-sdk/out/install/win-amd64`) is synced, so `scripts\build-game.cmd` works on the laptop without building the SDK. Never build the SDK from the share on the laptop: the SDK writes its binaries into `<sdk source>/out/win-amd64/<Config>`, so that overwrites the desktop's output.
+- **SDK patches:** `patches/rexglue/0002-title-content-root.patch` (2026-12-17) changes the SDK, so the installed SDK was rebuilt on the laptop (LLVM 23) and Syncthing carries it to the share. The desktop's next `scripts\build-rexglue.cmd` applies the patch to its own SDK checkout too.
 - **Desktop, after the move:** both build trees on the share still point at the project's old path (`V:\Fable II Pub Games - Recomp`), and the SDK's `out/win-amd64/Release` was lost to a laptop build. Delete `out/build/win-amd64` and `third_party/rexglue-sdk/out/build/win-amd64`, then run `scripts\build-rexglue.cmd` and `scripts\build-game.cmd` once to reconfigure and rebuild.
 
 Still needed later: Xenia Canary, for side-by-side reference runs.
@@ -176,7 +177,7 @@ Results (Release build, fresh saves, same pad scripts):
 ### Phase 6: PC polish
 - Widescreen and high resolution (Scaleform scales cleanly; XUI may need its layout extended), uncapped or locked frame rate, a settings file, and a launcher that asks for the user's own package and extracts it on first run.
 - **Mouse and touch (point-and-click):** see [docs/POINT_AND_CLICK.md](docs/POINT_AND_CLICK.md).
-- **Fable II link (read saves from the Fable 2 recomp, merge heroes, carry gold):** see [docs/FABLE2_LINK.md](docs/FABLE2_LINK.md).
+- **Fable II link (read saves from the Fable 2 recomp, merge heroes, carry gold):** live link done 2026-12-17 (`fablepub.fable2_saves`, SDK patch `0002-title-content-root.patch`); heroes list, play and write their gold back. Merge, portraits and the Fable 2 side are still open. See [docs/FABLE2_LINK.md](docs/FABLE2_LINK.md).
 - **Launcher (set up from the player's own package, run, Fable II sync, settings, backups):** see [docs/LAUNCHER.md](docs/LAUNCHER.md).
 
 ## 5. Risks

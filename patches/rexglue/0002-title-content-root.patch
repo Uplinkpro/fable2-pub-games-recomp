@@ -1,0 +1,102 @@
+diff --git a/include/rex/xam/content_manager.h b/include/rex/xam/content_manager.h
+index 771a1ec8..3518bd7e 100644
+--- a/include/rex/xam/content_manager.h
++++ b/include/rex/xam/content_manager.h
+@@ -225,6 +225,20 @@ class IContentManager : public NonCopyable {
+    * @param root_name The root name of an open package.
+    */
+   [[nodiscard]] virtual Result<u32> GetContentDeviceID(std::string_view root_name) const = 0;
++
++  /**
++   * Keeps one title's content in another folder, laid out like the user data root
++   * (folder/xuid/title_id/content_type/package). Listing, opening, creating and deleting that
++   * title's content then use the folder, so another game's saves can be read and written in place,
++   * such as Fable II's saves for Fable II Pub Games. Call it before the title lists content.
++   *
++   * @param title_id The title, never the running title.
++   * @param root The folder, empty to use the user data root again.
++   */
++  virtual void SetTitleContentRoot(u32 title_id, std::filesystem::path root) {
++    (void)title_id;
++    (void)root;
++  }
+ };
+ 
+ }  // namespace rex::xam
+diff --git a/src/xam/content_manager.cpp b/src/xam/content_manager.cpp
+index f347874f..c92863d1 100644
+--- a/src/xam/content_manager.cpp
++++ b/src/xam/content_manager.cpp
+@@ -130,7 +130,29 @@ std::filesystem::path ContentManager::ResolvePackageRoot(u64 xuid,
+   auto content_type_str = std::format("{:08X}", static_cast<u32>(content_type));
+ 
+   // Layout is content_root/xuid/title_id/content_type/
+-  return detail::ResolveChain(root_path_, xuid_str, title_id_str, content_type_str);
++  return detail::ResolveChain(RootFor(title_id), xuid_str, title_id_str, content_type_str);
++}
++
++std::filesystem::path ContentManager::RootFor(u32 title_id) const {
++  std::lock_guard lock(title_roots_mutex_);
++  if (auto it = title_roots_.find(title_id); it != title_roots_.end()) {
++    return it->second;
++  }
++  return root_path_;
++}
++
++void ContentManager::SetTitleContentRoot(u32 title_id, std::filesystem::path root) {
++  if (title_id == kernel::kRunningTitleID || title_id == GetTitleID()) {
++    REXSYS_WARN("content root of the running title stays the user data root");
++    return;
++  }
++  std::lock_guard lock(title_roots_mutex_);
++  if (root.empty()) {
++    title_roots_.erase(title_id);
++    return;
++  }
++  REXSYS_INFO("content of title {:08X} is kept in '{}'", title_id, rex::string::PathToUTF8(root));
++  title_roots_[title_id] = std::move(root);
+ }
+ 
+ std::filesystem::path ContentManager::ResolvePackagePath(
+@@ -163,7 +185,8 @@ std::filesystem::path ContentManager::ResolvePackageHeaderPath(
+   std::string final_name = std::string(file_name) + ".header";
+ 
+   // Layout is content_root/xuid/title_id/Headers/content_type/filename.header
+-  return detail::ResolveChain(root_path_, xuid_str, title_id_str, detail::kGameContentHeaderDirName,
++  return detail::ResolveChain(RootFor(title_id), xuid_str, title_id_str,
++                              detail::kGameContentHeaderDirName,
+                               content_type_str, final_name);
+ }
+ 
+diff --git a/src/xam/content_manager.h b/src/xam/content_manager.h
+index f871f3d4..5e8b6fa0 100644
+--- a/src/xam/content_manager.h
++++ b/src/xam/content_manager.h
+@@ -15,6 +15,7 @@
+ #include <condition_variable>
+ #include <filesystem>
+ #include <memory>
++#include <mutex>
+ #include <optional>
+ #include <string>
+ #include <string_view>
+@@ -127,6 +128,7 @@ class ContentManager final : public rex::xam::IContentManager {
+   /** Returns the title ID of the executable, 0 when the executable has no execution info. */
+   u32 GetTitleID() const;
+   Result<u32> GetContentDeviceID(std::string_view root_name) const override;
++  void SetTitleContentRoot(u32 title_id, std::filesystem::path root) override;
+ 
+   /**
+    * Returns the XDBF data of the executable, which reports invalid when the executable has no XDBF
+@@ -182,6 +184,11 @@ class ContentManager final : public rex::xam::IContentManager {
+   std::filesystem::path root_path_;
+   rex::xam::UserProfile& user_profile_;
+ 
++  /** The content root of a title: its SetTitleContentRoot folder, else the user data root. */
++  std::filesystem::path RootFor(u32 title_id) const;
++  mutable std::mutex title_roots_mutex_;
++  std::unordered_map<u32, std::filesystem::path> title_roots_;
++
+   mutable rex::platform::RankedMutex mutex_{rex::platform::LockRank::kLeaf};
+   std::unordered_map<string::StringKeyIgnoreCase, std::unique_ptr<ContentPackage>,
+                      string::StringKeyIgnoreCase::Hash>

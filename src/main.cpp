@@ -14,6 +14,7 @@
 #include <rex/ui/dialog.h>
 #include <rex/xam/achievement_manager.h>
 
+#include "fable2_link.h"
 #include "fable_ui.h"
 #include "fablepub_app.h"
 #include "generated/default/fablepub_init.h"
@@ -39,6 +40,9 @@ class FablepubApp : public rex::app::TitleApp {
     registry_ = &settings;
     if (auto result = settings.Register(pointer_settings_); !result) {
       REXLOG_WARN("fablepub: could not register the fablepub.* settings");
+    }
+    if (auto result = settings.Register(fable2_settings_); !result) {
+      REXLOG_WARN("fablepub: could not register fablepub.fable2_saves: {}", result.error().message);
     }
     // Hide an idle mouse cursor; moving the mouse shows it again.
     if (auto result = settings.SetText(rex::SettingLayer::kTitle, "ui.cursor_timeout", "3");
@@ -71,6 +75,8 @@ class FablepubApp : public rex::app::TitleApp {
     fablepub::pointer::Start(GetUI(), GetInput(), *registry_, pointer_settings_);
     // The runtime's own screens in the game's art and typeface, read from the player's copy.
     fablepub::fable_ui::Install(GetUI(), GetInput(), title);
+    // Fable II heroes and gold from the Fable 2 recomp's saves (fablepub.fable2_saves).
+    fablepub::fable2::Install(title, fable2_settings_);
     title_ = &title;
     return {};
   }
@@ -99,6 +105,7 @@ class FablepubApp : public rex::app::TitleApp {
   rex::SettingsRegistry* registry_ = nullptr;
   rex::kernel::TitleRuntime* title_ = nullptr;
   fablepub::pointer::Settings pointer_settings_;
+  fablepub::fable2::Settings fable2_settings_;
 };
 
 namespace fablepub {
