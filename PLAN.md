@@ -170,9 +170,14 @@ Results (Release build, fresh saves, same pad scripts):
 | Spinnerbox (Cow and Corset), seed 1234, about 20 spins | 160 | identical |
 
 - Expected differences: the main menu has "Exit Game" and no Leaderboards in the recomp (Phase 6 changes), and "Return to Arcade" and Leaderboards in Xenia. The title screen's background differs between runs: it's picked with the C runtime's `rand`, not the Flash generator.
+- **Languages (2026-12-17):** `--kernel.user_language=N` in the recomp and `--user_language=N` in Xenia select the game's string tables:
+  - 1 English, 2 Japanese, 3 German, 4 French, 5 Spanish, 6 Italian, 7 Korean, 8 and 10 Chinese, 11 Polish, 12 Russian
+  - 9, 13 and 14 fall back to English
+
+  For each of those ten languages, the main menu and the first four Fortune's Tower tutorial pages look the same in both, including the separate Japanese, Korean and Chinese fonts. The only difference is the Leaderboards button the port hides. The cut-off Polish prompt labels on the tutorial question are the same in Xenia, so they come from the original. Czech and Hungarian (`localization.CS.xml`, `localization.HU.xml`) aren't reachable by language ID; the game presumably picks them by console locale, so they're untested. In every language but English the menu keeps the game's "Return to Arcade" label (the "Exit Game" relabel is English-only).
 - **Not covered yet:**
   - tournaments, rank-ups, item unlocks, save and reload
-  - the 12 localisations
+  - Czech and Hungarian
 
 ### Phase 6: PC polish
 - Widescreen and high resolution (Scaleform scales cleanly; XUI may need its layout extended), uncapped or locked frame rate, a settings file, and a launcher that asks for the user's own package and extracts it on first run.
