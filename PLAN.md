@@ -43,10 +43,12 @@ What this means for the recomp:
 ## 3. Toolchain
 
 In use (set up in Phase 0, 2026-12-05):
-- **LLVM 22.1.8** at `C:\Program Files\LLVM` (`winget install --id LLVM.LLVM --version 22.1.8 --exact`). ReXGlue v0.13.1 refuses Clang < 20, and its Windows CI uses this same installer, so Visual Studio 2026 is not needed.
+- **LLVM 22.1.8** at `C:\Program Files\LLVM` (`winget install --id LLVM.LLVM --version 22.1.8 --exact`). ReXGlue v0.13.1 refuses Clang < 20, and its Windows CI uses this same installer, so Visual Studio 2026 is not needed. LLVM 23.1.7 (the laptop's) builds the game too, against an SDK installed with LLVM 22.
 - Visual Studio 2022 Build Tools (MSVC 14.44 STL/CRT, Windows SDK 10.0.26100, CMake 3.31, Ninja), Git, Python 3.14.
 - `scripts/build-rexglue.cmd` loads `vcvars64`, puts LLVM 22 ahead of VS's bundled Clang 19, then configures and installs the SDK.
-- The project lives on a network share (`\\RETRO-TOWER\Development`). Git trusts it through a `safe.directory` entry for this folder only. Builds are slow over SMB (configuring the SDK alone took about 13 minutes).
+- The project lives on a network share, `V:\Claude\Fable II Pub Games - Recomp` (`\\RETRO-TOWER\Development\Claude\…`), where the desktop works on it directly. Git trusts it through a `safe.directory` entry for this folder only. Builds are slow over SMB (configuring the SDK alone took about 13 minutes).
+- Since 2026-12-16 the laptop works on a local copy, `C:\Development\Fable II Pub Games - Recomp`, kept in two-way sync with the share by Syncthing. One machine works on the project at a time; a `*.sync-conflict-*` file means both changed the same file. Build trees are not synced (the laptop's `.stignore` skips `out/`, `third_party/rexglue-sdk/out/build` and `third_party/rexglue-sdk/out/win-amd64`), so each machine builds its own. The installed SDK (`third_party/rexglue-sdk/out/install/win-amd64`) is synced, so `scripts\build-game.cmd` works on the laptop without building the SDK. Never build the SDK from the share on the laptop: the SDK writes its binaries into `<sdk source>/out/win-amd64/<Config>`, so that overwrites the desktop's output.
+- **Desktop, after the move:** both build trees on the share still point at the project's old path (`V:\Fable II Pub Games - Recomp`), and the SDK's `out/win-amd64/Release` was lost to a laptop build. Delete `out/build/win-amd64` and `third_party/rexglue-sdk/out/build/win-amd64`, then run `scripts\build-rexglue.cmd` and `scripts\build-game.cmd` once to reconfigure and rebuild.
 
 Still needed later: Xenia Canary, for side-by-side reference runs.
 

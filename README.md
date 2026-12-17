@@ -152,7 +152,7 @@ These work on the command line (RecompLauncher sets the common ones for you):
 
 ## Building from source
 
-You'll need Windows, the Visual Studio 2022 Build Tools, LLVM 22 and CMake.
+You'll need Windows, the Visual Studio 2022 Build Tools, LLVM 22 or later and CMake.
 
 ```powershell
 scripts\build-rexglue.cmd             # builds the ReXGlue SDK and applies patches\rexglue
