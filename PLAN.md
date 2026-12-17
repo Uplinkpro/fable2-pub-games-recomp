@@ -143,6 +143,31 @@ Follow-up checks (2026-12-06):
 - Test all 12 localisations once (the CJK fonts are separate `.ttf`/`.swf` files).
 - **Done when:** all three games play to completion with no divergence in the `fscommand` logs.
 
+**Status (2026-12-17): started; no divergence found so far.** Tooling, all on the laptop:
+
+- **Recomp side:** `src/diag_hooks.cpp` hooks the game's GFx fscommand handler `sub_821400B8(handler, movie, command, args)` and logs `[fscmd] command|args`. Only the games' SWFs send fscommands; the XUI menus send none.
+- **Xenia side:** Xenia Canary `02d2cb5` (portable, `%LOCALAPPDATA%\fablepub-recomp\tools\xenia-canary`, set up by `tools\xenia-setup.ps1`) runs the same package with a game patch from `tools\xenia-fscmd-patch.py`. The patch branches the handler's first instruction (`mflr r12`) to a code cave at `0x824D0700` (the tail of the code section, `0x824D0600`–`0x824E0000`, is all zero), which calls the game's own `DbgPrint` import (`0x824CFB34`) with the same `[fscmd] %s|%s` text. Xenia logs it as `(DbgPrint) [fscmd] …`. Module hash `AEB4E27EC97D9314`. Xenia needs a profile (here "Tester", XUID `E03000005159D3B4`, signed in at boot) and `license_mask = 1`.
+- **Driving Xenia:** `tools\xenia-run.ps1` takes the same `seconds:BUTTON` scripts as `scripts\run-game.ps1`. Xenia's keyboard driver reads the pad with `GetAsyncKeyState` only while its window has focus, and keystrokes from window messages. So the script binds the pad buttons to F13–F24 and other unused keys, posts `WM_SETFOCUS` and the key messages to Xenia's window, and sends the keys with `SendInput`. Other windows ignore those keys, and Xenia doesn't need to be in front. Xenia reaches the title screen about 24 s later than the recomp, so its scripts are the recomp's shifted by 24 s.
+- **Same starting state:** `scripts\run-game.ps1 -FreshSave` starts from no saves, and `tools\xenia-run.ps1` deletes the title's saves and its profile GPD (`5841091D.gpd`, which holds the title settings and achievements) before each run. This found a tooling bug: without real saves in `%APPDATA%\fablepub\user`, `run-game.ps1` had kept the last run's test saves (debt and tutorial flags piled up). It now starts empty.
+- **Comparing:** `python tools\fscmd-diff.py <recomp log> <xenia log>`. The games send `PauseSound|undefined` every frame, so its position depends on frame timing and the diff leaves it out (`--all` keeps it).
+
+Results (Release build, fresh saves, same pad scripts; screenshots match frame for frame where they were taken):
+
+| Session | fscommands | Result |
+|---|---|---|
+| Boot, menus, Fortune's Tower table select, tutorial to the bet step | 9 | identical |
+| Fortune's Tower tutorial, start to "Ready to Play" (bet, gate card, pairs, hero, take offer, sets, jackpot 360, 60-gold hand) | 127 | identical, every repeat included |
+| Keystone tutorial to the inside-bets step (scripted rolls, arch bets on 8/9/10, collapse, odds overlay) | 84 | identical, every repeat included |
+| Spinnerbox (Cow and Corset) tutorial, first spin | 14 | identical apart from `M_flitSpinImageNN` |
+
+- Spinnerbox: the `M_flitSpinImageNN` sounds (the images that flick past while a switch spins, and the idle symbols before a spin) differ in order and count between runs. Leave them out with `--drop '^(PlaySound\|M_flitSpinImage\d+|Profile\|.*)$'`. The spin's outcome (barrel, mug, moon; chips 100 → 94) is the same.
+- Expected differences: the main menu has "Exit Game" and no Leaderboards in the recomp (Phase 6 changes), and "Return to Arcade" and Leaderboards in Xenia.
+- **Not covered yet:**
+  - the rest of the Keystone tutorial (it wants the cursor on specific inside spots) and of the Spinnerbox tutorial (bet 10, then further steps)
+  - regular games: their deals and rolls are random, so the diff only works once both sides use a fixed random seed
+  - tournaments, rank-ups, item unlocks, save and reload
+  - the 12 localisations
+
 ### Phase 6: PC polish
 - Widescreen and high resolution (Scaleform scales cleanly; XUI may need its layout extended), uncapped or locked frame rate, a settings file, and a launcher that asks for the user's own package and extracts it on first run.
 - **Mouse and touch (point-and-click):** see [docs/POINT_AND_CLICK.md](docs/POINT_AND_CLICK.md).

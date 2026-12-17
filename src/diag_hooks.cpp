@@ -163,6 +163,17 @@ REX_HOOK_RAW(sub_820A9260) {  // set the scene's background image path (wide str
 // Movie creation (sub_821454A0) is logged by flash_movie.cpp.
 FABLEPUB_TRACE_CALL(sub_820A8D78, "CarbonatedLogoScene init")
 
+// --- fscommand (Phase 5 validation against Xenia) -----------------------------------------------
+// The game's GFx FSCommandHandler::Callback(handler, movie, command, args): every fscommand from
+// the games' SWFs go through it (the XUI menus send none). Logged as "[fscmd] command|args", the
+// same line the Xenia patch from tools\xenia-fscmd-patch.py prints through DbgPrint, so
+// tools\fscmd-diff.py can compare the two (see PLAN.md, Phase 5).
+REX_HOOK_RAW(sub_821400B8) {
+  REXLOG_INFO("[fscmd] {}|{}", ReadAscii(base, ctx.r5.u32, 200),
+              ctx.r6.u32 ? ReadAscii(base, ctx.r6.u32, 400) : std::string());
+  __imp__sub_821400B8(ctx, base);
+}
+
 // --- Scripted input (env FABLEPUB_INPUT_SCRIPT) --------------------------------------------------
 // Entries "seconds:action", separated by "," or ";", timed from process start:
 //   A B X Y LB RB LT RT UP DOWN LEFT RIGHT START BACK LS RS   a pad button press; "k.A" reaches

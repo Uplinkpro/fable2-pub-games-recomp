@@ -2,7 +2,7 @@
 #
 # Usage: scripts\run-game.ps1 [-Config Debug] [-Seconds 60] [-LogLevel info] [-Name run]
 #        [-InputScript '10:A,14:A'] [-Capture 30,40] [-GameRoot <path>] [-FromShare]
-#        [-RealSave] [-KeepTestSave] [-Extra @('--foo=bar')]
+#        [-RealSave] [-KeepTestSave] [-FreshSave] [-Extra @('--foo=bar')]
 #
 # By default the build output is mirrored to %LOCALAPPDATA%\fablepub-recomp\bin\<Config> (robocopy,
 # only changed files) and run from there with a local copy of the game files. Running straight from
@@ -33,6 +33,7 @@ param(
     [switch]$FromShare,
     [switch]$RealSave,
     [switch]$KeepTestSave,
+    [switch]$FreshSave,
     [string[]]$Extra = @()
 )
 
@@ -71,16 +72,19 @@ foreach ($p in $log, $GameRoot) { if ($p -match '\s') { throw "path contains spa
 $gameArgs = @("--game_data_root=$GameRoot", "--log.level=$LogLevel", "--log.file_name=$log")
 # A run plays on a copy of the player's saves (%APPDATA%\fablepub\user), taken fresh each run, so
 # scripted bets, payments and unlocks never touch real progress. -KeepTestSave carries the copy over
-# from the last run; -RealSave plays on the real saves.
+# from the last run; -FreshSave starts with no saves at all (as a new player, for comparisons with
+# Xenia); -RealSave plays on the real saves.
 if (-not $RealSave) {
     $testUser = Join-Path $work 'test-user'
     $realUser = Join-Path $env:APPDATA 'fablepub\user'
     if (-not $KeepTestSave -or -not (Test-Path $testUser)) {
-        if (Test-Path $realUser) {
+        if ((Test-Path $realUser) -and -not $FreshSave) {
             robocopy $realUser $testUser /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -ge 8) { throw "robocopy of the saves failed with code $LASTEXITCODE" }
             $global:LASTEXITCODE = 0
         } else {
+            # No saves to copy (or -FreshSave): start empty, not from the last run's leftovers.
+            if (Test-Path $testUser) { Remove-Item $testUser -Recurse -Force }
             New-Item -ItemType Directory -Force $testUser | Out-Null
         }
     }
