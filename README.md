@@ -147,7 +147,7 @@ These work on the command line (RecompLauncher sets the common ones for you):
 ## Known limitations
 
 - **No Xbox LIVE features.** Online leaderboards are gone; everything else plays offline.
-- **Fable II link.** Your *Fable II* heroes from the Fable 2 recomp appear on character select and play with their own gold and debt, written back into their saves (backed up first). Merging a patron with a hero, hero portraits, and checking the gold in the Fable 2 recomp are still to be tested ([notes](docs/FABLE2_LINK.md)).
+- **Fable II link.** Your *Fable II* heroes from the Fable 2 recomp appear on character select and play with their own gold and debt, written back into their saves (backed up first). Merge Characters folds a Pub patron into a hero. Hero portraits, and checking the gold in the Fable 2 recomp, are still to be tested ([notes](docs/FABLE2_LINK.md)).
 - **Touch.** Single-finger taps, holds and swipes work; multi-finger gestures don't yet. A touch-only player leaves a table through Bank → Cash Out & Exit Game.
 - **Language.** The "Exit Game" label is in English; other languages keep the game's own text for that button.
 

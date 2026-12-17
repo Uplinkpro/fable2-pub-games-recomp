@@ -18,8 +18,8 @@ On the Xbox 360, Pub Games could read Fable II saves to merge a patron with a Fa
   - Picking King plays with the hero's holdings (`UpdatePlayerHoldings|gold:889600; debt:…`), and "Fabled Financier" unlocks on the gold.
   - A Fortune's Tower hand and Bank → Cash Out & Exit Game → Continue writes the result into the Fable II save: `Fable2PubInfo.xml` gets the new debt (226 → 241), `PointsEarned0="15"` and `LastPlayedGameName="FortunesTower"`. No other file in the save is touched.
   - The backup keeps the file as it was.
+  - **Merge Characters:** pick the hero as the current character (the grid shows Lynch, Daphne, then the heroes), then Manage Characters → Merge Characters. The list holds the Pub patrons ("Merge Lynch into King"). The Confirm Merge page charges 500 gold and shows the result, and X merges. With Lynch at 500 gold, debt 7 and 15 points, King's `Fable2PubInfo.xml` went from debt 226 / points 148 to `Debt="233"` and `PointsEarned0="15"` (163 points, as the page said). His gold stayed 889,600 (Lynch's 500 in, the 500 fee out), Lynch's Pub Games save was deleted, and "Serious Stakeholder" unlocked. With a Pub patron selected, the list holds only the other Pub patrons, which is how the game works.
 - **Not tested yet:**
-  - Merge Characters with a Fable II hero
   - whether the Fable 2 recomp itself picks up the gold and debt Pub Games writes (that needs the Fable 2 recomp)
   - hero portraits: the test save has no `CharacterImage.dds`, so King shows the game's hero silhouette
   - a Fable 2 recomp profile with a XUID other than `B13EBABEBABEBABE`: the link only finds saves under the XUID Pub Games signs in with
