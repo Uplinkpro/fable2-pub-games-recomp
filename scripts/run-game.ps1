@@ -2,7 +2,10 @@
 #
 # Usage: scripts\run-game.ps1 [-Config Debug] [-Seconds 60] [-LogLevel info] [-Name run]
 #        [-InputScript '10:A,14:A'] [-Capture 30,40] [-GameRoot <path>] [-FromShare]
-#        [-RealSave] [-KeepTestSave] [-FreshSave] [-Extra @('--foo=bar')]
+#        [-RealSave] [-KeepTestSave] [-FreshSave] [-Seed 1234] [-Extra @('--foo=bar')]
+#
+# -Seed (0-32767) sets FABLEPUB_RANDOM_SEED: the Flash player's random generator starts from that
+# number instead of the tick count, so deals, rolls and spins repeat (see src\diag_hooks.cpp).
 #
 # By default the build output is mirrored to %LOCALAPPDATA%\fablepub-recomp\bin\<Config> (robocopy,
 # only changed files) and run from there with a local copy of the game files. Running straight from
@@ -34,6 +37,7 @@ param(
     [switch]$RealSave,
     [switch]$KeepTestSave,
     [switch]$FreshSave,
+    [int]$Seed = -1,
     [string[]]$Extra = @()
 )
 
@@ -93,6 +97,7 @@ if (-not $RealSave) {
 }
 $gameArgs += $Extra
 if ($InputScript) { $env:FABLEPUB_INPUT_SCRIPT = $InputScript }
+if ($Seed -ge 0) { $env:FABLEPUB_RANDOM_SEED = "$Seed" }
 # A scripted run ignores the real mouse, so a hand on the mouse cannot disturb it.
 if ($InputScript -and -not $Mouse) { $env:FABLEPUB_SCRIPT_ONLY = '1' }
 try {
@@ -101,6 +106,7 @@ try {
 } finally {
     Remove-Item Env:FABLEPUB_INPUT_SCRIPT -ErrorAction SilentlyContinue
     Remove-Item Env:FABLEPUB_SCRIPT_ONLY -ErrorAction SilentlyContinue
+    Remove-Item Env:FABLEPUB_RANDOM_SEED -ErrorAction SilentlyContinue
 }
 
 $mouseJob = $null

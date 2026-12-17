@@ -163,14 +163,70 @@ REX_HOOK_RAW(sub_820A9260) {  // set the scene's background image path (wide str
 // Movie creation (sub_821454A0) is logged by flash_movie.cpp.
 FABLEPUB_TRACE_CALL(sub_820A8D78, "CarbonatedLogoScene init")
 
-// --- fscommand (Phase 5 validation against Xenia) -----------------------------------------------
+// --- fscommand and a fixed random seed (Phase 5 validation against Xenia) -----------------------
 // The game's GFx FSCommandHandler::Callback(handler, movie, command, args): every fscommand from
-// the games' SWFs go through it (the XUI menus send none). Logged as "[fscmd] command|args", the
+// the games' SWFs goes through it (the XUI menus send none). Logged as "[fscmd] command|args", the
 // same line the Xenia patch from tools\xenia-fscmd-patch.py prints through DbgPrint, so
 // tools\fscmd-diff.py can compare the two (see PLAN.md, Phase 5).
+//
+// AS2 Math.random (sub_82402A50) and random() (sub_82412A40) draw from Scaleform's global
+// multiply-with-carry generator at 0x8250336C: 8 state words, carry at +32, index at +36
+// (sub_8247E2A8). A static initializer (sub_824CEA00) seeds it once through sub_8247E318 with the
+// tick count (sub_821D6910) and an xorshift over the 8 words. With FABLEPUB_RANDOM_SEED set
+// (0-32767, scripts\run-game.ps1 -Seed), that number replaces the tick count, and every fscommand
+// re-seeds the generator with the seed plus the number of fscommands so far, leaving out those
+// whose number depends on frame timing (see below). The games draw random numbers every frame for their effects,
+// so without the re-seeding the state at a shuffle or roll would depend on frame timing. The Xenia
+// patch (--seed) does the same, so deals, rolls and spins can be compared between the two.
+namespace {
+constexpr uint32_t kRandomGenerator = 0x8250336C;
+bool g_seed_on = false;
+uint32_t g_seed = 0;
+
+void SeedGenerator(u8* base, uint32_t gen, uint32_t s) {
+  const auto store = [&](uint32_t addr, uint32_t v) {
+    const uint32_t be = std::byteswap(v);
+    std::memcpy(base + addr, &be, sizeof(be));
+  };
+  store(gen + 36, 7);
+  store(gen + 32, 362436);
+  for (uint32_t i = 0; i < 8; ++i) {
+    s ^= s << 13;
+    s ^= s >> 17;
+    s ^= s << 5;
+    store(gen + i * 4, s);
+  }
+}
+}  // namespace
+
+REX_HOOK_RAW(sub_8247E318) {
+  const uint32_t gen = ctx.r3.u32;
+  __imp__sub_8247E318(ctx, base);
+  const char* env = std::getenv("FABLEPUB_RANDOM_SEED");
+  if (!env || !*env) return;
+  g_seed = static_cast<uint32_t>(std::strtoul(env, nullptr, 0)) & 0x7FFF;
+  g_seed_on = true;
+  SeedGenerator(base, gen, g_seed);
+  REXLOG_INFO("[diag] random generator {:08X} seeded with {} (FABLEPUB_RANDOM_SEED)", gen, g_seed);
+}
+
 REX_HOOK_RAW(sub_821400B8) {
-  REXLOG_INFO("[fscmd] {}|{}", ReadAscii(base, ctx.r5.u32, 200),
-              ctx.r6.u32 ? ReadAscii(base, ctx.r6.u32, 400) : std::string());
+  const std::string command = ReadAscii(base, ctx.r5.u32, 200);
+  const std::string args = ctx.r6.u32 ? ReadAscii(base, ctx.r6.u32, 400) : std::string();
+  if (g_seed_on) {
+    // The same tests as the Xenia cave. Not counted, because how many arrive depends on frame
+    // timing: "Pro..." (Profile|Begin/End), "Pa???S..." with arguments "u..."
+    // (PauseSound|undefined, every frame) and arguments "M_fl??????I..." (M_flitSpinImageNN).
+    const auto at = [](const std::string& s, size_t i) { return i < s.size() ? s[i] : '\0'; };
+    const bool profile = at(command, 0) == 'P' && at(command, 1) == 'r' && at(command, 2) == 'o';
+    const bool pause = at(command, 0) == 'P' && at(command, 1) == 'a' && at(command, 5) == 'S' &&
+                       ctx.r6.u32 && at(args, 0) == 'u';
+    const bool flit = at(args, 0) == 'M' && at(args, 1) == '_' && at(args, 2) == 'f' &&
+                      at(args, 3) == 'l' && at(args, 10) == 'I';
+    if (!(ctx.r5.u32 && (profile || pause || flit))) ++g_seed;
+    SeedGenerator(base, kRandomGenerator, g_seed);
+  }
+  REXLOG_INFO("[fscmd] {}|{}", command, args);
   __imp__sub_821400B8(ctx, base);
 }
 

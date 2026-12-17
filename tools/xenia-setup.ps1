@@ -1,6 +1,6 @@
 # Sets up a portable Xenia Canary for Phase 5 validation runs (tools\xenia-run.ps1).
 #
-# Usage: tools\xenia-setup.ps1 [-Xenia <folder>] [-Xuid <profile XUID>]
+# Usage: tools\xenia-setup.ps1 [-Xenia <folder>] [-Xuid <profile XUID>] [-Seed N]
 #
 # 1. Unpack Xenia Canary (xenia_canary_windows_.zip from github.com/xenia-canary/xenia-canary-releases,
 #    build 02d2cb5 was used) into the folder, default %LOCALAPPDATA%\fablepub-recomp\tools\xenia-canary.
@@ -9,9 +9,11 @@
 # 3. Run this script with -Xuid. It makes the folder portable, gives the title its full license,
 #    makes the keyboard pad 0 with the pad buttons on F13-F24 and other unused keys (the keys
 #    xenia-run.ps1 sends), signs the profile in at boot, and writes the fscommand-logging patch.
+#    -Seed N (0-32767) adds the fixed-random-seed patch, the same as scripts\run-game.ps1 -Seed N.
 param(
     [string]$Xenia = "$env:LOCALAPPDATA\fablepub-recomp\tools\xenia-canary",
-    [string]$Xuid = ''
+    [string]$Xuid = '',
+    [int]$Seed = -1
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -44,5 +46,6 @@ foreach ($k in $values.Keys) {
 }
 Set-Content $cfg $text -NoNewline -Encoding utf8
 
-python (Join-Path $root 'tools\xenia-fscmd-patch.py') $Xenia
+if ($Seed -ge 0) { python (Join-Path $root 'tools\xenia-fscmd-patch.py') $Xenia --seed $Seed }
+else { python (Join-Path $root 'tools\xenia-fscmd-patch.py') $Xenia }
 "Xenia set up in $Xenia" + $(if ($Xuid) { " (profile $Xuid signs in at boot)" } else { ' (pass -Xuid to sign a profile in at boot)' })
