@@ -40,7 +40,7 @@ On the Xbox 360, Pub Games could read Fable II saves to merge a patron with a Fa
 - I used a 100% Fable II save from <https://github.com/CDAGaming/Fable2_SaveCollection> (`100_Sacrifice/Male/Hero000`, a `CON` package). It contains `Fable2PubInfo.xml`: `<FablePubCharacter Name="King" GoldBalance="889600" Debt="226" …/>`, the same format as Pub Games' own patron saves.
 - Pub Games finds Fable II saves with **`XamContentAggregateCreateEnumerator`**, which it resolves by ordinal at runtime (so it is not in the import table). ReXGlue's version already includes the XEX's alternate title IDs. It then opens each save with `XamContentCreateInternal` and reads `Fable2PubInfo.xml`.
 - With the save unpacked as a **real folder** at `%APPDATA%\fablepub\user\B13EBABEBABEBABE\4D5307F1\00000001\Hero000\`, character select shows the hero **"King"** (with a one-star rating) in the first Hero slot. **No runtime change is needed.**
-- A directory **junction** at `…\4D5307F1` pointing elsewhere was not followed: the enumerator found only Pub Games' own save. So link with a real copy (sync around each session, see `docs/LAUNCHER.md`) or fix junction handling later.
+- A directory **junction** at `…\4D5307F1` pointing elsewhere was not followed: the enumerator found only Pub Games' own save. This is why the link sets the title's content root instead (see above).
 - Unpacking: `rexglue vfs dump` stops on this save's `texturemorphs.bin` (a "male" STFS package with non-contiguous files). `tools/stfs.py` extracted it, but `texturemorphs.bin` came out 22 KB short, so non-contiguous files from male packages are not trustworthy yet. `Fable2PubInfo.xml` is contiguous and intact.
 
 ## Findings (2026-12-06)

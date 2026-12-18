@@ -189,10 +189,10 @@ Results (Release build, fresh saves, same pad scripts):
   - Czech and Hungarian
 
 ### Phase 6: PC polish
-- Widescreen and high resolution (Scaleform scales cleanly; XUI may need its layout extended), uncapped or locked frame rate, a settings file, and a launcher that asks for the user's own package and extracts it on first run.
+- Widescreen and high resolution (Scaleform scales cleanly; XUI may need its layout extended), uncapped or locked frame rate, and a settings file. Setup from the player's own package is RecompLauncher's job.
 - **Mouse and touch (point-and-click):** see [docs/POINT_AND_CLICK.md](docs/POINT_AND_CLICK.md).
 - **Fable II link (read saves from the Fable 2 recomp, merge heroes, carry gold):** live link done 2026-12-17 (`fablepub.fable2_saves`, SDK patch `0002-title-content-root.patch`); heroes list, play, write their gold back and take merged patrons. Portraits and the Fable 2 side are still open. See [docs/FABLE2_LINK.md](docs/FABLE2_LINK.md).
-- **Launcher (set up from the player's own package, run, Fable II sync, settings, backups):** see [docs/LAUNCHER.md](docs/LAUNCHER.md).
+- **Launcher:** RecompLauncher, through `recomplauncher.json`; v0.1.0 submitted 2026-12-18. See [docs/LAUNCHER.md](docs/LAUNCHER.md).
 
 ## 5. Risks
 
