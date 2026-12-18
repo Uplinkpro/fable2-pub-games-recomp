@@ -158,7 +158,7 @@ You'll need Windows, the Visual Studio 2022 Build Tools, LLVM 22 or later and CM
 ```powershell
 scripts\build-rexglue.cmd             # builds the ReXGlue SDK and applies patches\rexglue
 scripts\build-game.cmd Release        # builds fablepub.exe
-scripts\package-release.ps1           # packs a release zip
+scripts\package-release.ps1           # packs a release zip (a player build: no testing hooks)
 ```
 
 Put your game files in `assets\` (unpacked) to run from the build and to give the program the game's icon. The full plan, toolchain notes and reverse-engineering findings are in [PLAN.md](PLAN.md). Further documentation:

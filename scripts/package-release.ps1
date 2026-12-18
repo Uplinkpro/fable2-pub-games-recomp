@@ -20,11 +20,12 @@ if (-not $Version) { $Version = (Get-Content (Join-Path $root 'version.txt') -To
 if ($Version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$') { throw "Version '$Version' is not like 1.2.3" }
 
 if (-not $SkipBuild) {
-    & cmd /c "`"$root\scripts\build-game.cmd`" Release"
+    # The player build: no testing hooks (scripted input, the fixed random seed, fscommand logging).
+    & cmd /c "`"$root\scripts\build-game.cmd`" Release player"
     if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)" }
 }
 
-$build = Join-Path $root 'out\build\win-amd64\Release'
+$build = Join-Path $root 'out\build\win-amd64-player\Release'
 if (-not (Test-Path (Join-Path $build 'fablepub.exe'))) { throw "No Release build in $build" }
 
 $name = "FablePubRecomp-v$Version-Windows-x64"

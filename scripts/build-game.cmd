@@ -1,6 +1,8 @@
 @echo off
 rem Configures and builds the recompiled game (fablepub) against the installed ReXGlue SDK.
-rem Usage: scripts\build-game.cmd [Debug|Release|RelWithDebInfo] [configure-only]
+rem Usage: scripts\build-game.cmd [Debug|Release|RelWithDebInfo] [configure-only|player]
+rem "player" builds without the testing hooks (src\diag_hooks.cpp: scripted input, the fixed random
+rem seed, fscommand logging) into its own tree, out\build\win-amd64-player; package-release.ps1 uses it.
 rem The build runs `rexglue codegen` first when the manifest or XEX changed.
 setlocal
 
@@ -26,10 +28,14 @@ set "PATH=%LLVMBIN%;%REXSDK%\bin;%VSROOT%\Common7\IDE\CommonExtensions\Microsoft
 
 cd /d "%ROOT%" || exit /b 1
 
-cmake --preset win-amd64 "-DCMAKE_PREFIX_PATH=%REXSDK%" || exit /b 1
+set "BUILD=out\build\win-amd64"
+set "DIAG=ON"
+if /i "%~2"=="player" (set "BUILD=out\build\win-amd64-player"& set "DIAG=OFF")
+
+cmake --preset win-amd64 -B "%BUILD%" "-DCMAKE_PREFIX_PATH=%REXSDK%" "-DFABLEPUB_DIAG_HOOKS=%DIAG%" || exit /b 1
 if /i "%~2"=="configure-only" exit /b 0
 
-cmake --build out\build\win-amd64 --config %CONFIG% || exit /b 1
+cmake --build "%BUILD%" --config %CONFIG% || exit /b 1
 
 echo.
-echo Built out\build\win-amd64\%CONFIG%\fablepub.exe
+echo Built %BUILD%\%CONFIG%\fablepub.exe
