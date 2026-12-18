@@ -206,4 +206,7 @@ If you enjoy playing the Pub Games again, you can support continued development,
 
 ## Legal
 
+The code in this repository is under the [MIT License](LICENSE). The ReXGlue SDK keeps its own licence, which the release zip includes.
+
+
 This is an unofficial fan project. It is not affiliated with or endorsed by Microsoft, Xbox Game Studios, Lionhead Studios or Carbonated Games. *Fable*, the *Fable II Pub Games* logo shown in the banner, *Xbox* and *Xbox Live Arcade* are trademarks of Microsoft Corporation. No game code, art, audio or other copyrighted game content is distributed with the program: you must own the game and provide your own copy.

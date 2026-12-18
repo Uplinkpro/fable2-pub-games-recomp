@@ -43,6 +43,7 @@ Copy-Item (Join-Path $root 'recomplauncher.json') $stage
 Copy-Item (Join-Path $root 'README.md') $stage
 $licenses = Join-Path $stage 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
+Copy-Item (Join-Path $root 'LICENSE') (Join-Path $licenses 'FablePubRecomp-MIT.txt')
 Copy-Item (Join-Path $root 'third_party\rexglue-sdk\LICENSE') (Join-Path $licenses 'ReXGlue-SDK.txt')
 Copy-Item (Join-Path $root 'third_party\rexglue-sdk\thirdparty\sdl3\LICENSE.txt') (Join-Path $licenses 'SDL3.txt')
 

@@ -14,7 +14,7 @@
     {
       "id": "fable2saves",
       "label": "Your Fable II saves (optional): the Fable 2 recomp's saves folder, for your Fable II heroes and their gold.",
-      "help": "The \"saves\" folder next to fable_2.exe (the Fable 2 recomp's folder works too). Pub Games reads and writes these saves in place and backs them up first.",
+      "help": "If you play Fable II Recomp through RecompLauncher, pick its data folder or the \"saves\" folder in it; otherwise the \"saves\" folder next to fable_2.exe. Pub Games reads and writes these saves in place and backs them up first.",
       "role": "other",
       "optional": true,
       "formats": [{ "type": "folder" }]
