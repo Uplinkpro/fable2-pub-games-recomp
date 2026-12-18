@@ -100,7 +100,7 @@ When started by hand, saves, your profile and achievements go to `%APPDATA%\fabl
 
 ### Controller and keyboard
 
-Any XInput controller works out of the box. To play on the keyboard, turn on **Keyboard as controller** in RecompLauncher, or start with `--hid.mnk_mode=true`:
+Xbox controllers and other XInput pads work out of the box, and so do PlayStation 4 controllers (DualShock 4) through DirectInput. To play on the keyboard, turn on **Keyboard as controller** in RecompLauncher, or start with `--hid.mnk_mode=true`:
 
 | Key | Button |
 |---|---|
