@@ -25,7 +25,11 @@ On the Xbox 360, Pub Games could read Fable II saves to merge a patron with a Fa
   - The writer returns early unless a byte at offset +868 of the pub-data object is set. Reading and writing the file clear it. It is set by `0x82EE3208` (called once, from `0x82EEC440`) and by `0x82EE1D08` (called once, from `0x8249F6E0`), most likely when the hero's pub data changes, such as after gambling at a Fable II tavern.
   - So a hero appears in Pub Games once Fable II has written that file, which fits the Fable 2 recomp's own notes: only one of their four save slots had it.
 
-  Still to try: gamble once at a tavern in Fable II, save, and check that the file appears and the hero is listed.
+  **Tested with a real install (2026-12-18):** Fable II Recomp v1.7.0 from RecompLauncher, with a fresh hero saved in the childhood prologue. A `Fable2PubInfo.xml` in Fable II's format was added to that save by hand: UTF-16BE with a BOM, `Name="Sparrow"`, the hero's money as `GoldBalance` (0), `IsFemale` from `herosave.bin`'s `Gender`, and the other fields at their defaults.
+  - Pub Games, pointed at the install folder, lists the hero "Sparrow" on character select, and the user confirmed it in their own run.
+  - Fable II loads that save and saves over it without complaint, keeping the file.
+
+  Still to try: gamble at a Fable II tavern so that Fable II writes the file itself, and check that gold moves both ways.
 - **Not tested yet:**
   - whether the Fable 2 recomp itself picks up the gold and debt Pub Games writes (that needs the Fable 2 recomp)
   - hero portraits: the test save has no `CharacterImage.dds`, so King shows the game's hero silhouette
