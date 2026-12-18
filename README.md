@@ -48,7 +48,7 @@ Everything from the original is here. On top of that:
 
 - **Native performance.** An x64 program that runs at a steady 60 fps and renders at 720p, 1440p or 4K, in a window or full screen.
 - **Mouse and touch everywhere.** Point at any menu item, card, bet spot or on-screen button prompt to highlight it, and click or tap to choose it. Every tutorial can be finished with the mouse alone, and the Escape key opens the pause menu in a game.
-- **Achievements.** The game's 12 achievements unlock with their pop-ups and are saved on your PC and on RecompLauncher.
+- **Achievements.** The game's 12 achievements unlock with their pop-ups and are saved with your progress.
 - **Your progress is kept.** Patrons, gold, debt, ratings and settings are saved between sessions.
 - **Controller or keyboard.** Any XInput controller works, and a keyboard mode is built in.
 - **Every new screen in the game's style.** Message boxes, the achievements screen and unlock pop-ups, and the settings and console screens use the game's own parchment, menu buttons, ornaments and typeface, read from your copy, instead of plain debug windows.
