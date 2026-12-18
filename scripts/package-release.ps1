@@ -21,7 +21,10 @@ if ($Version -notmatch '^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$') { throw "Version '
 
 if (-not $SkipBuild) {
     # The player build: no testing hooks (scripted input, the fixed random seed, fscommand logging).
-    & cmd /c "`"$root\scripts\build-game.cmd`" Release player"
+    # 2>&1 inside cmd: vcvars64 writes a harmless "vswhere.exe is not recognized" to stderr, which
+    # Windows PowerShell 5.1 would turn into a terminating error under $ErrorActionPreference Stop.
+    # The exit code below still decides whether the build worked.
+    & cmd /c "`"$root\scripts\build-game.cmd`" Release player 2>&1"
     if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)" }
 }
 
@@ -56,7 +59,19 @@ if ($forbidden) { throw "Refusing to pack: $($forbidden.FullName -join ', ')" }
 
 $zip = Join-Path $outDir "$name.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
-Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
+# Not Compress-Archive: Windows PowerShell 5.1 writes "\" into entry names, which the zip format
+# doesn't allow and which some extractors keep as part of a file name. Entries use "/".
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    Get-ChildItem $stage -Recurse -File | ForEach-Object {
+        $entry = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $entry,
+            [IO.Compression.CompressionLevel]::Optimal)
+    }
+} finally {
+    $archive.Dispose()
+}
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -Path "$zip.sha256" -Value "$hash  $name.zip" -Encoding ascii -NoNewline
 
