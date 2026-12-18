@@ -19,6 +19,13 @@ On the Xbox 360, Pub Games could read Fable II saves to merge a patron with a Fa
   - A Fortune's Tower hand and Bank → Cash Out & Exit Game → Continue writes the result into the Fable II save: `Fable2PubInfo.xml` gets the new debt (226 → 241), `PointsEarned0="15"` and `LastPlayedGameName="FortunesTower"`. No other file in the save is touched.
   - The backup keeps the file as it was.
   - **Merge Characters:** pick the hero as the current character (the grid shows Lynch, Daphne, then the heroes), then Manage Characters → Merge Characters. The list holds the Pub patrons ("Merge Lynch into King"). The Confirm Merge page charges 500 gold and shows the result, and X merges. With Lynch at 500 gold, debt 7 and 15 points, King's `Fable2PubInfo.xml` went from debt 226 / points 148 to `Debt="233"` and `PointsEarned0="15"` (163 points, as the page said). His gold stayed 889,600 (Lynch's 500 in, the 500 fee out), Lynch's Pub Games save was deleted, and "Serious Stakeholder" unlocked. With a Pub patron selected, the list holds only the other Pub patrons, which is how the game works.
+- **Fable II Recomp under RecompLauncher (2026-12-18):** it keeps its saves in `<install>\recompdata\saves\<XUID>\4D5307F1\...` with the same profile XUID, `B13EBABEBABEBABE`. The link accepts the install folder too. A fresh hero from it is **not** listed in Pub Games, because its save has no `Fable2PubInfo.xml`, and that is Fable II's own behaviour:
+  - Fable II contains Carbonated's Pub Games library.
+  - Its save routine `0x824E4780` ends by reading (`0x82EE22F0`) or writing (`0x82EE2A48`) `%sFable2PubInfo.xml`.
+  - The writer returns early unless a byte at offset +868 of the pub-data object is set. Reading and writing the file clear it. It is set by `0x82EE3208` (called once, from `0x82EEC440`) and by `0x82EE1D08` (called once, from `0x8249F6E0`), most likely when the hero's pub data changes, such as after gambling at a Fable II tavern.
+  - So a hero appears in Pub Games once Fable II has written that file, which fits the Fable 2 recomp's own notes: only one of their four save slots had it.
+
+  Still to try: gamble once at a tavern in Fable II, save, and check that the file appears and the hero is listed.
 - **Not tested yet:**
   - whether the Fable 2 recomp itself picks up the gold and debt Pub Games writes (that needs the Fable 2 recomp)
   - hero portraits: the test save has no `CharacterImage.dds`, so King shows the game's hero silhouette

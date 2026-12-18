@@ -53,7 +53,8 @@ std::vector<fs::path> ProfilesWithFable2(const fs::path& root) {
 
 /**
  * The content root (the folder holding <XUID>\4D5307F1) for what the player picked: that root,
- * a profile folder, the 4D5307F1 folder, or the Fable 2 recomp's folder with its "saves" inside.
+ * a profile folder, the 4D5307F1 folder, the Fable 2 recomp's folder with its "saves" inside, or
+ * its RecompLauncher install folder (recompdata\saves).
  */
 std::optional<fs::path> FindContentRoot(const fs::path& picked) {
   const fs::path p = picked.lexically_normal();
@@ -68,6 +69,8 @@ std::optional<fs::path> FindContentRoot(const fs::path& picked) {
     return p.parent_path().parent_path();
   }
   if (!ProfilesWithFable2(p / "saves").empty()) return p / "saves";
+  // Fable II Recomp installed by RecompLauncher: <install>\recompdata\saves.
+  if (!ProfilesWithFable2(p / "recompdata" / "saves").empty()) return p / "recompdata" / "saves";
   return std::nullopt;
 }
 
